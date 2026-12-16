@@ -1,10 +1,10 @@
 {
-  "version": "V24",
+  "version": "V25",
   "date": "2026-12-16",
   "items": [
-    "Test update: checks the automatic update again (no other changes)"
+    "Get from ifm now also recognises the article code of cameras and vision sensors (O3R225, O3D303, O2D500, E3D200...)"
   ],
-  "zip": "https://raw.githubusercontent.com/sam-idrissi/io-link-schema-tool/main/releases/IO-Link_Schema_Tool_V24.zip",
-  "sha256": "e109a2ddf72f4c8c3c66bcb2d7af0cfcf8c183ce0c5771cf29187f154509026a",
-  "page": "https://github.com/sam-idrissi/io-link-schema-tool/raw/main/releases/IO-Link_Schema_Tool_V24.zip"
+  "zip": "https://raw.githubusercontent.com/sam-idrissi/io-link-schema-tool/main/releases/IO-Link_Schema_Tool_V25.zip",
+  "sha256": "4578584b1b2cf3a446a75f293d15c50f2ff9e99081d73f19a95a865362a89904",
+  "page": "https://github.com/sam-idrissi/io-link-schema-tool/raw/main/releases/IO-Link_Schema_Tool_V25.zip"
 }
