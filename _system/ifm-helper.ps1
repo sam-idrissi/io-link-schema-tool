@@ -1,12 +1,15 @@
-# IO-Link Schema Tool - helper (V19)
+# IO-Link Schema Tool - helper (V20)
 # Runs hidden in the background, listens ONLY on this PC (127.0.0.1, port 47811).
 #  - looks up ifm.com product photos for "Get from ifm" (a web page may not read ifm.com itself)
 #  - reads/writes the tool's data folder (Projects, IMG, My parts) for the tool
+#  - installs a new version of the tool from its GitHub repository (only that one repository, checked with SHA-256)
 # Every request (except the CORS preflight) needs the secret token that only the tool's shortcut knows,
 # and a browser request must come from the tool itself (Origin: null = local file), never from a web page.
 # Started by the desktop shortcut. Already running -> only opens the tool.
-param([string]$Edge = '', [string]$AppUri = '', [string]$Root = '', [string]$ConfigDir = '')
+param([string]$Edge = '', [string]$AppUri = '', [string]$Root = '', [string]$ConfigDir = '', [switch]$NoApp)
 $Port = 47811
+# Updates: the ONLY place new versions may come from (keep in sync with UPDATE_REPO in the HTML)
+$UpdateRepo = 'sam-idrissi/io-link-schema-tool'
 if (-not $ConfigDir) { $ConfigDir = Join-Path $env:LOCALAPPDATA 'IO-Link Schema Tool' }
 $LogFile = Join-Path $ConfigDir 'helper.log'
 function Write-Log([string]$msg) {
@@ -47,15 +50,20 @@ try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::S
 try { $wp = [Net.WebRequest]::GetSystemWebProxy(); $wp.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials; [Net.WebRequest]::DefaultWebProxy = $wp } catch {}
 
 $listener = $null
-try {
-  $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
-  $listener.Start()
-} catch {
-  Start-App   # port in use: the helper is already running
+# after an update the old helper may still be closing: retry a few seconds before giving up
+$tries = if ($NoApp) { 20 } else { 1 }
+for ($i = 0; $i -lt $tries -and -not $listener; $i++) {
+  try {
+    $l = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
+    $l.Start(); $listener = $l
+  } catch { if ($i -lt $tries - 1) { Start-Sleep -Milliseconds 500 } }
+}
+if (-not $listener) {
+  if (-not $NoApp) { Start-App }   # port in use: the helper is already running
   return
 }
 Write-Log ("helper started, data folder: " + $Root)
-Start-App
+if (-not $NoApp) { Start-App }
 
 # ---------------- ifm photo lookup ----------------
 # Kept as text so it can also run in a background runspace: a slow lookup never blocks saving.
@@ -232,6 +240,94 @@ function Resolve-DataPath([string]$rel) {
 }
 function To-Ms([datetime]$d) { return [long](([DateTimeOffset]$d.ToUniversalTime()).ToUnixTimeMilliseconds()) }
 
+
+# ---------------- updates (GitHub releases) ----------------
+# latest.json in the repository says which version is newest, where its zip is and its SHA-256.
+# The browser only asks "install"; the helper reads latest.json itself and accepts only a zip from this
+# repository's releases whose SHA-256 matches. Projects, IMG and My parts are never touched.
+$RestartAfterUpdate = $false
+function Test-UpdateRepo { return ($UpdateRepo -match '^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$') }
+function Get-UpdateManifest {
+  if (-not (Test-UpdateRepo)) { throw 'no update repository set' }
+  $u = 'https://raw.githubusercontent.com/' + $UpdateRepo + '/main/latest.json?nocache=' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+  $r = Invoke-WebRequest -UseBasicParsing -Uri $u -TimeoutSec 20 -UseDefaultCredentials
+  return ($r.Content | ConvertFrom-Json)
+}
+function Install-Update {
+  $m = Get-UpdateManifest
+  $ver = [string]$m.version
+  $zipUrl = [string]$m.zip
+  $sha = ([string]$m.sha256).ToLower()
+  if ($ver -notmatch '^V\d{1,4}$') { throw 'bad version in latest.json' }
+  $okSrc = $zipUrl.StartsWith('https://raw.githubusercontent.com/' + $UpdateRepo + '/main/releases/') -or $zipUrl.StartsWith('https://github.com/' + $UpdateRepo + '/releases/download/')
+  if (-not $okSrc -or $zipUrl.Contains('..')) { throw 'zip is not in the tool repository' }
+  if ($sha -notmatch '^[0-9a-f]{64}$') { throw 'no SHA-256 in latest.json' }
+  $work = Join-Path $env:TEMP ('iolst-update-' + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Force -Path $work | Out-Null
+  try {
+    $zip = Join-Path $work 'update.zip'
+    Write-Log ("update: downloading " + $ver)
+    Invoke-WebRequest -UseBasicParsing -Uri $zipUrl -OutFile $zip -TimeoutSec 120 -UseDefaultCredentials
+    $got = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower()
+    if ($got -ne $sha) { throw 'download damaged (SHA-256 does not match)' }
+    # extract by hand: works with / and \ in entry names, refuses .. and absolute paths
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $x = Join-Path $work 'x'
+    $za = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+      foreach ($e in $za.Entries) {
+        $segs = @($e.FullName.Replace('\', '/').Split('/') | Where-Object { $_ -ne '' })
+        if ($segs.Count -eq 0) { continue }
+        $bad = $false
+        foreach ($sg in $segs) { if ($sg -eq '.' -or $sg -eq '..' -or $sg.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0) { $bad = $true } }
+        if ($bad) { continue }
+        $dst = [IO.Path]::Combine([string[]](@($x) + $segs))
+        if ($e.FullName.EndsWith('/') -or $e.FullName.EndsWith('\')) { New-Item -ItemType Directory -Force -Path $dst | Out-Null; continue }
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dst, $true)
+      }
+    } finally { $za.Dispose() }
+    $htmlName = 'IO-Link Schema Tool.html'
+    $top = Get-ChildItem -LiteralPath $x -Recurse -File -Filter $htmlName | Select-Object -First 1
+    if (-not $top) { throw 'zip does not contain the tool' }
+    $src = $top.DirectoryName
+    # 1) the tool's own folder (e.g. OneDrive): program files only, never Projects / IMG / My parts
+    if ($Root -and (Test-Path -LiteralPath $Root -PathType Container)) {
+      foreach ($f in @($htmlName, 'README.txt', 'Install.bat')) {
+        $sf = Join-Path $src $f
+        if (Test-Path -LiteralPath $sf) { Copy-Item -LiteralPath $sf -Destination (Join-Path $Root $f) -Force }
+      }
+      foreach ($d in @('_system', 'Libraries')) {
+        $sd = Join-Path $src $d
+        if (-not (Test-Path -LiteralPath $sd)) { continue }
+        $td = Join-Path $Root $d
+        New-Item -ItemType Directory -Force -Path $td | Out-Null
+        Get-ChildItem -LiteralPath $sd -File | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $td $_.Name) -Force }
+      }
+    }
+    # 2) the installed copy that the shortcut opens (%LOCALAPPDATA%\IO-Link Schema Tool)
+    New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
+    Copy-Item -LiteralPath (Join-Path $src $htmlName) -Destination (Join-Path $ConfigDir $htmlName) -Force
+    foreach ($f in @('ifm.ico', 'schema-tool.ico', 'ifm-helper.ps1')) {
+      $sf = Join-Path (Join-Path $src '_system') $f
+      if (Test-Path -LiteralPath $sf) { Copy-Item -LiteralPath $sf -Destination (Join-Path $ConfigDir $f) -Force }
+    }
+    try { Get-ChildItem -LiteralPath $ConfigDir -File | Unblock-File -ErrorAction SilentlyContinue } catch {}
+    if ($Root) { try { Get-ChildItem -LiteralPath $Root -Recurse -File | Where-Object { $_.FullName -notmatch '[\\/](Projects|IMG|My parts)[\\/]' } | Unblock-File -ErrorAction SilentlyContinue } catch {} }
+    Write-Log ("update: installed " + $ver)
+    return $ver
+  } finally { try { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue } catch {} }
+}
+# start the (new) helper again, without opening a second tool window; same command as the shortcut
+function Restart-Helper {
+  $q = { param($t) "'" + ($t -replace "'", "''") + "'" }
+  $helper = Join-Path $ConfigDir 'ifm-helper.ps1'
+  $cmd = "& ([scriptblock]::Create([IO.File]::ReadAllText(" + (& $q $helper) + "))) -Edge " + (& $q $Edge) + " -AppUri " + (& $q $AppUri) + " -Root " + (& $q $Root) + " -ConfigDir " + (& $q $ConfigDir) + " -NoApp"
+  $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  if (-not (Test-Path -LiteralPath $psExe)) { $psExe = 'powershell' }
+  Start-Process -FilePath $psExe -ArgumentList @('-NoProfile', '-WindowStyle', 'Hidden', '-Command', ('"' + $cmd + '"')) -WindowStyle Hidden
+}
+
 # ---------------- tiny HTTP server ----------------
 function Send-Response($stream, [int]$code, [string]$ctype, [byte[]]$body) {
   $names = @{ 200 = 'OK'; 204 = 'No Content'; 400 = 'Bad Request'; 403 = 'Forbidden'; 404 = 'Not Found'; 500 = 'Error'; 502 = 'Bad Gateway' }
@@ -312,12 +408,23 @@ while ($true) {
     if ($method -eq 'OPTIONS') { Send-Response $stream 204 'text/plain' ([byte[]]@()); continue }
     # every real endpoint needs the token, checked first
     if (-not (Test-TokenEqual (Get-Query $target 't') $Token)) { Send-Json $stream 403 @{ ok = $false; error = 'token' }; continue }
-    if ($path -eq '/ping') { Send-Json $stream 200 @{ ok = $true; app = 'iolst-helper'; version = 3 }; continue }
+    if ($path -eq '/ping') { Send-Json $stream 200 @{ ok = $true; app = 'iolst-helper'; version = 4; update = $true }; continue }
     if ($path -eq '/ifm-photo') {
       # starts the lookup in the background; the tool polls /ifm-result
       $c = Get-Query $target 'code'
       if (($c + '').Trim().ToUpper() -notmatch '^[A-Z0-9][A-Z0-9\-\.]{1,24}$') { Send-Json $stream 200 @{ ok = $false; error = 'invalid code' }; continue }
       Send-Json $stream 200 @{ pending = $true; id = (Start-Lookup $c) }; continue
+    }
+    if ($path -eq '/update/check') {
+      try { $m = Get-UpdateManifest; Send-Json $stream 200 @{ ok = $true; manifest = $m } }
+      catch { Send-Json $stream 200 @{ ok = $false; error = $_.Exception.Message } }
+      continue
+    }
+    if ($path -eq '/update/install') {
+      if ($method -ne 'POST') { Send-Json $stream 400 @{ ok = $false; error = 'POST' }; continue }
+      try { $v = Install-Update; Send-Json $stream 200 @{ ok = $true; version = $v }; $RestartAfterUpdate = $true }
+      catch { Write-Log ("update failed: " + $_.Exception.Message); Send-Json $stream 200 @{ ok = $false; error = $_.Exception.Message } }
+      continue
     }
     if ($path -eq '/ifm-result') { Send-Json $stream 200 (Get-LookupResult (Get-Query $target 'id')); continue }
     if ($path -eq '/image') {
@@ -384,5 +491,13 @@ while ($true) {
   } catch {
   } finally {
     if ($client) { try { $client.Close() } catch {} }
+    if ($RestartAfterUpdate) {
+      # hand over to the new helper: free the port first, then start it (it retries until the port is free)
+      try { $listener.Stop() } catch {}
+      try { $Pool.Close() } catch {}
+      try { Restart-Helper } catch { Write-Log ("restart after update failed: " + $_.Exception.Message) }
+      Write-Log 'helper: restarting after update'
+      exit
+    }
   }
 }

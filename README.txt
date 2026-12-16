@@ -1,4 +1,4 @@
-IO-Link Schema Tool V19
+IO-Link Schema Tool V24
 =======================
 
 INSTALL (once, no admin rights needed)
@@ -12,6 +12,15 @@ If the installer still shows a red "not digitally signed" error:
 
 Without installing: just double-click "IO-Link Schema Tool.html".
 Installing a newer version later: run Install.bat again -> schemas and My parts are kept.
+
+UPDATES (from V20)
+- The tool checks at start and every minute. When a new version is published, it shows a message in the middle of the screen
+  with what's new. Click "Update now": the tool installs it and restarts by itself.
+  Projects, IMG and My parts are never touched.
+- This works when you start the tool with its desktop shortcut. HTML opened directly:
+  the message offers "Download" -> extract over this folder and run Install.bat.
+- Check by hand: click "Check for updates" under the title.
+- Updating from V19 or older to V20: once by hand (run Install.bat of V20).
 
 WHERE IS MY DATA?
 - In THIS folder (keep it, e.g. in OneDrive), when you start the tool with its desktop shortcut:

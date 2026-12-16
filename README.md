@@ -3,9 +3,13 @@
 Draw IO-Link / electrical architecture schemas for customers (masters, I/O modules,
 sensors, valves, power, cabling) and export them as PNG / SVG / PDF.
 
-- `IO-Link Schema Tool.html` – the tool (single file, runs in Edge, no internet needed)
-- `Install.bat` + `_system/` – per-user installer, desktop shortcut and local photo/data helper
-- `Libraries/` – example parts library (file format reference)
-- `README.txt` – user guide (install, data folder, sharing, controls)
+- **Download:** newest zip in [`releases/`](releases/) (version in `latest.json`)
+- **Install:** extract the zip, double-click `Install.bat`
+- **Updates:** from V20 the tool checks `latest.json` in this repository and offers **Update now**
 
-Current version: **V19** (see *What's new* in the tool).
+Repository layout
+- `IO-Link Schema Tool.html` – the tool (single file, runs in Edge)
+- `Install.bat` + `_system/` – per-user installer, desktop shortcut and local helper (photos, data folder, updates)
+- `Libraries/` – example parts library (file format reference)
+- `README.txt` – user guide
+- `releases/`, `latest.json`, `tools/make_latest.py`, `PUBLISHING.md` – update feed; see PUBLISHING.md

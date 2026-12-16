@@ -1,0 +1,10 @@
+{
+  "version": "V24",
+  "date": "2026-12-16",
+  "items": [
+    "Test update: checks the automatic update again (no other changes)"
+  ],
+  "zip": "https://raw.githubusercontent.com/sam-idrissi/io-link-schema-tool/main/releases/IO-Link_Schema_Tool_V24.zip",
+  "sha256": "e109a2ddf72f4c8c3c66bcb2d7af0cfcf8c183ce0c5771cf29187f154509026a",
+  "page": "https://github.com/sam-idrissi/io-link-schema-tool/raw/main/releases/IO-Link_Schema_Tool_V24.zip"
+}
