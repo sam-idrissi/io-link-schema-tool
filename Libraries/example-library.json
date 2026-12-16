@@ -1,0 +1,50 @@
+{
+ "format": "ifm-io-link-parts",
+ "version": 1,
+ "name": "Example library (template)",
+ "parts": [
+  {
+   "kind": "sensor",
+   "part": "Example IO-Link sensor",
+   "article": "XX0000",
+   "sub": "Replace with real article data",
+   "ports": [
+    {
+     "name": "P1",
+     "type": "IOLINK",
+     "desc": "IO-Link",
+     "pos": "T"
+    }
+   ],
+   "image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAaElEQVR4Xu3RwQkAIQADQbWRa92fbcpVsQgzFSTs/M4eL1svj/85UFOgpkBNgZoCNQVqCtQUqClQU6CmQE2BmgI1BWoK1BSoKVBToKZATYGaAjUFagrUFKgpUFOgpkBNgZoCNQVqCtQuuxQB5tY/MNYAAAAASUVORK5CYII="
+  },
+  {
+   "kind": "sensor",
+   "part": "Example analog sensor",
+   "sub": "4-20 mA",
+   "ports": [
+    {
+     "name": "P1",
+     "type": "AI",
+     "desc": "4-20 mA",
+     "pos": "T"
+    }
+   ],
+   "image": null
+  },
+  {
+   "kind": "actuator",
+   "part": "Example valve",
+   "sub": "Coil Y1 (DO)",
+   "ports": [
+    {
+     "name": "Y1",
+     "type": "DO",
+     "desc": "Coil 24 VDC (from DO)",
+     "pos": "T"
+    }
+   ],
+   "image": null
+  }
+ ]
+}

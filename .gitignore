@@ -1,0 +1,7 @@
+# user data created by the tool / installer (never commit customer schemas or photos)
+Projects/
+IMG/
+My parts/
+helper.log
+helper.token
+*.tmp
