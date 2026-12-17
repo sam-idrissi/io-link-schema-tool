@@ -186,8 +186,34 @@ function Send-FeedbackOnce([byte[]]$body, [string]$ctype, [bool]$withFiles) {
       Write-Log ("feedback: form fully uploaded, no answer after " + [int]((Get-Date) - $t0).TotalSeconds + " s -> counted as sent")
       return @{ ok = $true; slow = $true }
     }
-    return @{ ok = $false; retry = ($st -ne 'Timeout'); error = 'the mail service could not be reached (' + $_.Exception.Message + ')' }
+    # a timeout before the form was fully uploaded means nothing arrived: safe to try again
+    return @{ ok = $false; retry = (-not $uploaded -or $st -ne 'Timeout'); error = 'the mail service could not be reached (' + $_.Exception.Message + ')' }
   } finally { if ($resp) { try { $resp.Close() } catch {} } }
+}
+# Safety net: when the form with attachments can't be sent, send the text without them (AJAX endpoint) so the
+# report is never lost. The multipart body is handled as Latin-1 text, which keeps every byte as it is.
+function Remove-FeedbackFiles([byte[]]$body, [string]$ctype, [string]$why) {
+  if ($ctype -notmatch 'boundary=("?)([^";]+)\1') { return $null }
+  $b = '--' + $Matches[2]
+  $enc = [Text.Encoding]::GetEncoding(28591)
+  $txt = $enc.GetString($body)
+  $parts = $txt -split [regex]::Escape($b)
+  $keep = New-Object Collections.ArrayList; $names = @()
+  foreach ($p in $parts) {
+    if ($p -match '^\s*$' -or $p -match '^--') { continue }
+    $head = $p.Substring(0, [Math]::Max(0, $p.IndexOf("`r`n`r`n")))
+    if ($head -match 'filename="([^"]*)"') {
+      $kb = [Math]::Ceiling(($p.Length - $head.Length) / 1024)
+      $names += ($Matches[1] + ' (' + $kb + ' KB)'); continue
+    }
+    if ($head -match 'name="_next"') { continue }
+    [void]$keep.Add($p)
+  }
+  if (-not $names.Count) { return $null }
+  $note = 'NOT included, the mail service refused the mail with attachments (' + $why + '): ' + ($names -join ', ') + '. Ask the sender to mail them.'
+  [void]$keep.Add("`r`nContent-Disposition: form-data; name=`"Attachments`"`r`n`r`n" + $note + "`r`n")
+  $out = ($b + ($keep -join $b) + $b + "--`r`n")
+  return ,$enc.GetBytes($out)
 }
 # Fallback when ifm.com refuses the helper's own request: let Edge (headless, throw-away profile) load the
 # product page and print the finished page to a file (--dump-dom). No DevTools / debugging port is opened,
@@ -301,6 +327,7 @@ function Start-FeedbackJob([byte[]]$body, [string]$ctype, [bool]$withFiles, [str
   }
   $script = "param(`$body, `$ctype, `$withFiles, `$LogFile, `$FeedbackTo, `$UpdateRepo, `$outBase)`n" + $LookupLib + "`n" +
     "`$r = Send-Feedback `$body `$ctype `$withFiles`n" +
+    "if (-not `$r.ok -and `$withFiles) { `$lite = Remove-FeedbackFiles `$body `$ctype ([string]`$r.error); if (`$lite) { Write-Log ('feedback: sending the text again without attachments (' + `$r.error + ')'); `$r2 = Send-Feedback `$lite `$ctype `$false; if (`$r2.ok) { `$r = @{ ok = `$true; nofiles = `$true; error = `$r.error } } } }`n" +
     "if (`$r.ok -or -not `$r.temporary) { Remove-Item -LiteralPath (`$outBase + '.bin'), (`$outBase + '.json') -Force -ErrorAction SilentlyContinue }`n" +
     "else { Write-Log 'feedback: kept in the outbox, sent again at the next start of the helper' }`n" +
     "`$r"
@@ -328,7 +355,7 @@ function Get-LookupResult([string]$id) {
   $j = $Jobs[$id]
   if (-not $j) { return @{ ok = $false; error = 'unknown lookup (helper restarted?)' } }
   if (-not $j.handle.IsCompleted) {
-    if (((Get-Date) - $j.started).TotalSeconds -gt $(if ($j.code -like 'feedback:*') { 330 } else { 150 })) { try { $j.ps.Stop() } catch {}; $Jobs.Remove($id); return @{ ok = $false; error = 'lookup timed out' } }
+    if (((Get-Date) - $j.started).TotalSeconds -gt $(if ($j.code -like 'feedback:*') { 480 } else { 150 })) { try { $j.ps.Stop() } catch {}; $Jobs.Remove($id); return @{ ok = $false; error = 'lookup timed out' } }
     return @{ pending = $true; id = $id }
   }
   $res = $null
@@ -526,7 +553,7 @@ while ($true) {
     if ($method -eq 'OPTIONS') { Send-Response $stream 204 'text/plain' ([byte[]]@()); continue }
     # every real endpoint needs the token, checked first
     if (-not (Test-TokenEqual (Get-Query $target 't') $Token)) { Send-Json $stream 403 @{ ok = $false; error = 'token' }; continue }
-    if ($path -eq '/ping') { Send-Json $stream 200 @{ ok = $true; app = 'iolst-helper'; version = 9; update = $true; feedback = $true; pc = $env:COMPUTERNAME; user = $env:USERNAME }; continue }
+    if ($path -eq '/ping') { Send-Json $stream 200 @{ ok = $true; app = 'iolst-helper'; version = 10; update = $true; feedback = $true; pc = $env:COMPUTERNAME; user = $env:USERNAME }; continue }
     if ($path -eq '/ifm-photo') {
       # starts the lookup in the background; the tool polls /ifm-result
       $c = Get-Query $target 'code'
