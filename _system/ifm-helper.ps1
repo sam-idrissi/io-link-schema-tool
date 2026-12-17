@@ -144,9 +144,11 @@ function Send-FeedbackOnce([byte[]]$body, [string]$ctype, [bool]$withFiles) {
     $wr.Headers['Origin'] = 'https://github.com'
     $wr.UserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0'
     $wr.AllowAutoRedirect = $false
-    # FormSubmit's form endpoint (with attachments) can take more than a minute to answer although the mail
-    # goes out (seen 2026-12-17): once the whole form is uploaded, no answer within 25 s counts as sent
-    $wr.Timeout = 25000; $wr.ReadWriteTimeout = 60000
+    # FormSubmit can take minutes to answer although the mail goes out (seen 2026-12-17). Without attachments
+    # (AJAX endpoint) the mail also arrives when we stop waiting after 25 s. With attachments it does NOT:
+    # when the helper hung up after 25 s the mail with attachments never came, after 60 s of waiting it did.
+    # So for a form with files wait up to 3 minutes for the answer; only then count "uploaded, no answer" as sent.
+    if ($withFiles) { $wr.Timeout = 180000; $wr.ReadWriteTimeout = 180000 } else { $wr.Timeout = 25000; $wr.ReadWriteTimeout = 60000 }
     $wr.UseDefaultCredentials = $true
     $wr.ContentLength = $body.Length
     $rs = $wr.GetRequestStream(); $rs.Write($body, 0, $body.Length); $rs.Close()

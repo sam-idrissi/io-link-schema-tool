@@ -843,6 +843,7 @@ const APP_VERSION = "V27.17";
 const CHANGELOG = [
   {v:"V27.17", date:"2026-12-17", items:[
     "Feedback with attachments: if the mail service refuses the mail with attachments, the report is still sent without them (the mail lists which attachments are missing) and the tool tells you so.",
+    "Feedback with attachments: the helper now waits up to 3 minutes for the mail service (it gave up after 25 s, which made the mail service drop the mail with attachments).",
     "A send that timed out before anything was uploaded is tried again automatically."
   ]},
   {v:"V27.16", date:"2026-12-17", items:[
