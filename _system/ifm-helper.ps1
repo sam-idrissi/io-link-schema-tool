@@ -119,7 +119,18 @@ function Get-ErrDetail($err) {
 # Feedback -> FormSubmit. Without attachments the AJAX endpoint (answers JSON). With attachments the normal
 # form endpoint: FormSubmit's AJAX endpoint drops files. That one answers with a redirect to _next (or a
 # thank-you page), so a 2xx/3xx answer without an error text counts as sent. Everything is logged.
+# FormSubmit sits behind Cloudflare: 502/503/504 and 520-527 (e.g. 525 = SSL handshake failed between
+# Cloudflare and FormSubmit) mean the form never reached FormSubmit, so it is safe to send it again.
 function Send-Feedback([byte[]]$body, [string]$ctype, [bool]$withFiles) {
+  $waits = @(4, 12, 30)
+  for ($try = 1; $true; $try++) {
+    $res = Send-FeedbackOnce $body $ctype $withFiles
+    if ($res.ok -or -not $res.retry -or $try -gt $waits.Count) { $res.Remove('retry'); if (-not $res.ok -and $try -gt 1) { $res.error = $res.error + ' (tried ' + $try + ' times)' }; return $res }
+    Write-Log ("feedback: attempt " + $try + " failed (" + $res.error + "), trying again in " + $waits[$try - 1] + " s")
+    Start-Sleep -Seconds $waits[$try - 1]
+  }
+}
+function Send-FeedbackOnce([byte[]]$body, [string]$ctype, [bool]$withFiles) {
   $t0 = Get-Date
   $url = $(if ($withFiles) { 'https://formsubmit.co/' } else { 'https://formsubmit.co/ajax/' }) + $FeedbackTo
   $resp = $null
@@ -132,7 +143,7 @@ function Send-Feedback([byte[]]$body, [string]$ctype, [bool]$withFiles) {
     $wr.Headers['Origin'] = 'https://github.com'
     $wr.UserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0'
     $wr.AllowAutoRedirect = $false
-    $wr.Timeout = 120000; $wr.ReadWriteTimeout = 120000
+    $wr.Timeout = 60000; $wr.ReadWriteTimeout = 60000
     $wr.UseDefaultCredentials = $true
     $wr.ContentLength = $body.Length
     $rs = $wr.GetRequestStream(); $rs.Write($body, 0, $body.Length); $rs.Close()
@@ -159,11 +170,15 @@ function Send-Feedback([byte[]]$body, [string]$ctype, [bool]$withFiles) {
       return @{ ok = $true }
     }
     if ($code -eq 403) { return @{ ok = $false; error = 'the mail service refused it (403)' } }
-    return @{ ok = $false; error = 'the mail service answered HTTP ' + $code }
+    $again = ($code -in 502, 503, 504) -or ($code -ge 520 -and $code -le 527)
+    return @{ ok = $false; retry = $again; error = 'the mail service answered HTTP ' + $code + $(if ($code -ge 520 -and $code -le 527) { ' (temporary problem at the mail service)' } else { '' }) }
   } catch {
     $d = Get-ErrDetail $_
     Write-Log ("feedback failed: " + $d)
-    return @{ ok = $false; error = 'the mail service could not be reached (' + $_.Exception.Message + ')' }
+    # no connection at all (DNS, refused, TLS): nothing was delivered, so trying again is safe; a timeout is not
+    # retried (the form may have arrived)
+    $st = ''; try { $st = [string]$_.Exception.InnerException.Status; if (-not $st) { $st = [string]$_.Exception.Status } } catch {}
+    return @{ ok = $false; retry = ($st -ne 'Timeout'); error = 'the mail service could not be reached (' + $_.Exception.Message + ')' }
   } finally { if ($resp) { try { $resp.Close() } catch {} } }
 }
 # Fallback when ifm.com refuses the helper's own request: let Edge (headless, throw-away profile) load the
@@ -275,7 +290,7 @@ function Get-LookupResult([string]$id) {
   $j = $Jobs[$id]
   if (-not $j) { return @{ ok = $false; error = 'unknown lookup (helper restarted?)' } }
   if (-not $j.handle.IsCompleted) {
-    if (((Get-Date) - $j.started).TotalSeconds -gt 150) { try { $j.ps.Stop() } catch {}; $Jobs.Remove($id); return @{ ok = $false; error = 'lookup timed out' } }
+    if (((Get-Date) - $j.started).TotalSeconds -gt $(if ($j.code -like 'feedback:*') { 330 } else { 150 })) { try { $j.ps.Stop() } catch {}; $Jobs.Remove($id); return @{ ok = $false; error = 'lookup timed out' } }
     return @{ pending = $true; id = $id }
   }
   $res = $null
@@ -473,7 +488,7 @@ while ($true) {
     if ($method -eq 'OPTIONS') { Send-Response $stream 204 'text/plain' ([byte[]]@()); continue }
     # every real endpoint needs the token, checked first
     if (-not (Test-TokenEqual (Get-Query $target 't') $Token)) { Send-Json $stream 403 @{ ok = $false; error = 'token' }; continue }
-    if ($path -eq '/ping') { Send-Json $stream 200 @{ ok = $true; app = 'iolst-helper'; version = 7; update = $true; feedback = $true; pc = $env:COMPUTERNAME; user = $env:USERNAME }; continue }
+    if ($path -eq '/ping') { Send-Json $stream 200 @{ ok = $true; app = 'iolst-helper'; version = 8; update = $true; feedback = $true; pc = $env:COMPUTERNAME; user = $env:USERNAME }; continue }
     if ($path -eq '/ifm-photo') {
       # starts the lookup in the background; the tool polls /ifm-result
       $c = Get-Query $target 'code'
