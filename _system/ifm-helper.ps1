@@ -120,6 +120,7 @@ function Get-ErrDetail($err) {
 # form endpoint: FormSubmit's AJAX endpoint drops files. That one answers with a redirect to _next (or a
 # thank-you page), so a 2xx/3xx answer without an error text counts as sent. Everything is logged.
 function Send-Feedback([byte[]]$body, [string]$ctype, [bool]$withFiles) {
+  $t0 = Get-Date
   $url = $(if ($withFiles) { 'https://formsubmit.co/' } else { 'https://formsubmit.co/ajax/' }) + $FeedbackTo
   $resp = $null
   try {
@@ -140,7 +141,8 @@ function Send-Feedback([byte[]]$body, [string]$ctype, [bool]$withFiles) {
     $loc = ''; try { $loc = [string]$resp.Headers['Location'] } catch {}
     $text = ''; try { $sr = New-Object IO.StreamReader($resp.GetResponseStream()); $text = $sr.ReadToEnd() } catch {}
     $short = ($text -replace '\s+', ' '); if ($short.Length -gt 300) { $short = $short.Substring(0, 300) }
-    Write-Log ("feedback: " + $(if ($withFiles) { 'form' } else { 'ajax' }) + " HTTP " + $code + " location=" + $loc + " answer=" + $short)
+ 
+    Write-Log ("feedback: " + $(if ($withFiles) { 'form' } else { 'ajax' }) + " after " + [int]((Get-Date) - $t0).TotalSeconds + " s, HTTP " + $code + " location=" + $loc + " answer=" + $short)
     $j = $null; if ($text -match '^\s*\{') { try { $j = $text | ConvertFrom-Json } catch {} }
     if ($j -and $null -ne $j.success) {
       $ok = (([string]$j.success) -eq 'true')
@@ -260,6 +262,15 @@ function Start-Lookup([string]$code) {
   $Jobs[$id] = @{ ps = $ps; handle = $ps.BeginInvoke(); code = $code; started = Get-Date }
   return $id
 }
+# Feedback is sent in a background job too: FormSubmit can take a minute, and saving must not wait for it.
+function Start-FeedbackJob([byte[]]$body, [string]$ctype, [bool]$withFiles) {
+  $ps = [powershell]::Create()
+  $ps.RunspacePool = $Pool
+  [void]$ps.AddScript("param(`$body, `$ctype, `$withFiles, `$LogFile, `$FeedbackTo, `$UpdateRepo)`n" + $LookupLib + "`nSend-Feedback `$body `$ctype `$withFiles").AddArgument($body).AddArgument($ctype).AddArgument($withFiles).AddArgument($LogFile).AddArgument($FeedbackTo).AddArgument($UpdateRepo)
+  $id = [guid]::NewGuid().ToString('N').Substring(0, 12)
+  $Jobs[$id] = @{ ps = $ps; handle = $ps.BeginInvoke(); code = ('feedback:' + $id); started = Get-Date }
+  return $id
+}
 function Get-LookupResult([string]$id) {
   $j = $Jobs[$id]
   if (-not $j) { return @{ ok = $false; error = 'unknown lookup (helper restarted?)' } }
@@ -271,7 +282,7 @@ function Get-LookupResult([string]$id) {
   try { $out = $j.ps.EndInvoke($j.handle); $res = @($out | Where-Object { $_ -is [hashtable] }) | Select-Object -Last 1 } catch { $res = @{ ok = $false; error = $_.Exception.Message } }
   if (-not $res) {
     $e = ''; try { $e = ($j.ps.Streams.Error | Select-Object -First 1).ToString() } catch {}
-    $res = @{ ok = $false; error = ('lookup failed ' + $e) }
+    $res = @{ ok = $false; error = ('failed ' + $e) }
   }
   try { $j.ps.Dispose() } catch {}
   $Jobs.Remove($id)
@@ -462,7 +473,7 @@ while ($true) {
     if ($method -eq 'OPTIONS') { Send-Response $stream 204 'text/plain' ([byte[]]@()); continue }
     # every real endpoint needs the token, checked first
     if (-not (Test-TokenEqual (Get-Query $target 't') $Token)) { Send-Json $stream 403 @{ ok = $false; error = 'token' }; continue }
-    if ($path -eq '/ping') { Send-Json $stream 200 @{ ok = $true; app = 'iolst-helper'; version = 6; update = $true; feedback = $true; pc = $env:COMPUTERNAME; user = $env:USERNAME }; continue }
+    if ($path -eq '/ping') { Send-Json $stream 200 @{ ok = $true; app = 'iolst-helper'; version = 7; update = $true; feedback = $true; pc = $env:COMPUTERNAME; user = $env:USERNAME }; continue }
     if ($path -eq '/ifm-photo') {
       # starts the lookup in the background; the tool polls /ifm-result
       $c = Get-Query $target 'code'
@@ -473,10 +484,11 @@ while ($true) {
       # forwards the tool's feedback form (multipart, with attachments) to FormSubmit, which mails it
       if ($method -ne 'POST' -or -not $req.ctype.StartsWith('multipart/form-data') -or $req.body.Length -eq 0) { Send-Json $stream 400 @{ ok = $false; error = 'bad request' }; continue }
       $withFiles = ((Get-Query $target 'files') -eq '1')
-      $res = Send-Feedback $req.body $req.ctype $withFiles
-      Send-Json $stream 200 $res
+      Write-Log ("feedback: received " + $req.body.Length + " bytes" + $(if ($withFiles) { ' with attachments' } else { '' }) + ", sending in the background")
+      Send-Json $stream 200 @{ pending = $true; id = (Start-FeedbackJob $req.body $req.ctype $withFiles) }
       continue
     }
+    if ($path -eq '/feedback-result') { Send-Json $stream 200 (Get-LookupResult (Get-Query $target 'id')); continue }
     if ($path -eq '/update/check') {
       try { $m = Get-UpdateManifest; Send-Json $stream 200 @{ ok = $true; manifest = $m } }
       catch { Send-Json $stream 200 @{ ok = $false; error = $_.Exception.Message } }
