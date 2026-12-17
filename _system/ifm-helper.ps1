@@ -223,6 +223,7 @@ function Send-FeedbackOutlook([byte[]]$body, [string]$ctype) {
     try { $ol = New-Object -ComObject Outlook.Application } catch { Write-Log ("feedback: no classic Outlook (" + $_.Exception.Message + ")"); return $null }
     $m = $ol.CreateItem(0)
     $m.To = $FeedbackTo
+    if ($mp.fields['_cc']) { $m.CC = (($mp.fields['_cc'] -split '[,;]' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join '; ') }
     $m.Subject = $(if ($mp.fields['_subject']) { $mp.fields['_subject'] } else { 'IO-Link Schema Tool feedback' })
     $lines = @()
     foreach ($k in $mp.fields.Keys) { if (-not $k.StartsWith('_')) { $lines += ($k + ': ' + $mp.fields[$k]) } }
@@ -613,7 +614,7 @@ while ($true) {
     if ($method -eq 'OPTIONS') { Send-Response $stream 204 'text/plain' ([byte[]]@()); continue }
     # every real endpoint needs the token, checked first
     if (-not (Test-TokenEqual (Get-Query $target 't') $Token)) { Send-Json $stream 403 @{ ok = $false; error = 'token' }; continue }
-    if ($path -eq '/ping') { Send-Json $stream 200 @{ ok = $true; app = 'iolst-helper'; version = 11; update = $true; feedback = $true; pc = $env:COMPUTERNAME; user = $env:USERNAME }; continue }
+    if ($path -eq '/ping') { Send-Json $stream 200 @{ ok = $true; app = 'iolst-helper'; version = 12; update = $true; feedback = $true; pc = $env:COMPUTERNAME; user = $env:USERNAME }; continue }
     if ($path -eq '/ifm-photo') {
       # starts the lookup in the background; the tool polls /ifm-result
       $c = Get-Query $target 'code'
