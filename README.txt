@@ -1,5 +1,5 @@
-IO-Link Schema Tool V26
-=======================
+IO-Link Schema Tool V27.7
+=========================
 
 INSTALL (once, no admin rights needed)
 1. Extract the zip and double-click "Install.bat".
@@ -19,8 +19,13 @@ UPDATES (from V20)
   Projects, IMG and My parts are never touched.
 - This works when you start the tool with its desktop shortcut. HTML opened directly:
   the message offers "Download" -> extract over this folder and run Install.bat.
-- Check by hand: click "Check for updates" under the title.
+- Check by hand: click the "Check for updates" button under the title.
 - Updating from V19 or older to V20: once by hand (run Install.bat of V20).
+
+FEEDBACK (from V27)
+- Click "Feedback" under the title: choose Bug report or Feature request, write a title and
+  a description, add attachments (screenshots, the open schema; max 10 MB) and click Send.
+  It arrives by e-mail. Works best when the tool is started with its desktop shortcut.
 
 WHERE IS MY DATA?
 - In THIS folder (keep it, e.g. in OneDrive), when you start the tool with its desktop shortcut:

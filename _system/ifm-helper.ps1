@@ -1,7 +1,8 @@
-# IO-Link Schema Tool - helper (V20)
+# IO-Link Schema Tool - helper (V27)
 # Runs hidden in the background, listens ONLY on this PC (127.0.0.1, port 47811).
 #  - looks up ifm.com product photos for "Get from ifm" (a web page may not read ifm.com itself)
 #  - reads/writes the tool's data folder (Projects, IMG, My parts) for the tool
+#  - forwards Feedback (bug report / feature request) to FormSubmit, which mails it
 #  - installs a new version of the tool from its GitHub repository (only that one repository, checked with SHA-256)
 # Every request (except the CORS preflight) needs the secret token that only the tool's shortcut knows,
 # and a browser request must come from the tool itself (Origin: null = local file), never from a web page.
@@ -10,6 +11,8 @@ param([string]$Edge = '', [string]$AppUri = '', [string]$Root = '', [string]$Con
 $Port = 47811
 # Updates: the ONLY place new versions may come from (keep in sync with UPDATE_REPO in the HTML)
 $UpdateRepo = 'sam-idrissi/io-link-schema-tool'
+# Feedback: the ONLY FormSubmit form the helper forwards to (keep in sync with FEEDBACK_TO in the HTML)
+$FeedbackTo = 'Thomas.van.damme@ifm.com'
 if (-not $ConfigDir) { $ConfigDir = Join-Path $env:LOCALAPPDATA 'IO-Link Schema Tool' }
 $LogFile = Join-Path $ConfigDir 'helper.log'
 function Write-Log([string]$msg) {
@@ -112,6 +115,54 @@ function Get-ErrDetail($err) {
     }
   } catch {}
   return $d
+}
+# Feedback -> FormSubmit. Without attachments the AJAX endpoint (answers JSON). With attachments the normal
+# form endpoint: FormSubmit's AJAX endpoint drops files. That one answers with a redirect to _next (or a
+# thank-you page), so a 2xx/3xx answer without an error text counts as sent. Everything is logged.
+function Send-Feedback([byte[]]$body, [string]$ctype, [bool]$withFiles) {
+  $url = $(if ($withFiles) { 'https://formsubmit.co/' } else { 'https://formsubmit.co/ajax/' }) + $FeedbackTo
+  $resp = $null
+  try {
+    $wr = [Net.HttpWebRequest][Net.WebRequest]::Create($url)
+    $wr.Method = 'POST'
+    $wr.ContentType = $ctype
+    $wr.Accept = $(if ($withFiles) { 'text/html,application/json;q=0.9,*/*;q=0.8' } else { 'application/json' })
+    $wr.Referer = 'https://github.com/' + $UpdateRepo
+    $wr.Headers['Origin'] = 'https://github.com'
+    $wr.UserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0'
+    $wr.AllowAutoRedirect = $false
+    $wr.Timeout = 120000; $wr.ReadWriteTimeout = 120000
+    $wr.UseDefaultCredentials = $true
+    $wr.ContentLength = $body.Length
+    $rs = $wr.GetRequestStream(); $rs.Write($body, 0, $body.Length); $rs.Close()
+    try { $resp = $wr.GetResponse() } catch [Net.WebException] { $resp = $_.Exception.Response; if (-not $resp) { throw } }
+    $code = [int]$resp.StatusCode
+    $loc = ''; try { $loc = [string]$resp.Headers['Location'] } catch {}
+    $text = ''; try { $sr = New-Object IO.StreamReader($resp.GetResponseStream()); $text = $sr.ReadToEnd() } catch {}
+    $short = ($text -replace '\s+', ' '); if ($short.Length -gt 300) { $short = $short.Substring(0, 300) }
+    Write-Log ("feedback: " + $(if ($withFiles) { 'form' } else { 'ajax' }) + " HTTP " + $code + " location=" + $loc + " answer=" + $short)
+    $j = $null; if ($text -match '^\s*\{') { try { $j = $text | ConvertFrom-Json } catch {} }
+    if ($j -and $null -ne $j.success) {
+      $ok = (([string]$j.success) -eq 'true')
+      $m = ''; if ($j.message) { $m = [string]$j.message }
+      if ($ok) { return @{ ok = $true } }
+      return @{ ok = $false; error = $(if ($m) { $m } else { 'refused by the mail service' }) }
+    }
+    if ($code -ge 300 -and $code -lt 400) {
+      if ($loc -match 'error|activat|confirm') { return @{ ok = $false; error = 'refused by the mail service (' + $loc + ')' } }
+      return @{ ok = $true }
+    }
+    if ($code -ge 200 -and $code -lt 300) {
+      if ($text -match '(?i)needs? activation|activate (the )?form|confirm your email|not allowed|error') { return @{ ok = $false; error = 'refused by the mail service, see helper.log' } }
+      return @{ ok = $true }
+    }
+    if ($code -eq 403) { return @{ ok = $false; error = 'the mail service refused it (403)' } }
+    return @{ ok = $false; error = 'the mail service answered HTTP ' + $code }
+  } catch {
+    $d = Get-ErrDetail $_
+    Write-Log ("feedback failed: " + $d)
+    return @{ ok = $false; error = 'the mail service could not be reached (' + $_.Exception.Message + ')' }
+  } finally { if ($resp) { try { $resp.Close() } catch {} } }
 }
 # Fallback when ifm.com refuses the helper's own request: let Edge (headless, throw-away profile) load the
 # product page and print the finished page to a file (--dump-dom). No DevTools / debugging port is opened,
@@ -258,7 +309,7 @@ function Install-Update {
   $ver = [string]$m.version
   $zipUrl = [string]$m.zip
   $sha = ([string]$m.sha256).ToLower()
-  if ($ver -notmatch '^V\d{1,4}$') { throw 'bad version in latest.json' }
+  if ($ver -notmatch '^V\d{1,4}(\.\d{1,3})?$') { throw 'bad version in latest.json' }
   $okSrc = $zipUrl.StartsWith('https://raw.githubusercontent.com/' + $UpdateRepo + '/main/releases/') -or $zipUrl.StartsWith('https://github.com/' + $UpdateRepo + '/releases/download/')
   if (-not $okSrc -or $zipUrl.Contains('..')) { throw 'zip is not in the tool repository' }
   if ($sha -notmatch '^[0-9a-f]{64}$') { throw 'no SHA-256 in latest.json' }
@@ -381,14 +432,17 @@ function Read-Request($stream) {
   $lines = $head -split "`r`n"
   $len = 0
   $originBad = $false
+  $ctype = ''
   foreach ($l in $lines) {
     if ($l -match '^Content-Length:\s*(\d+)') { $len = [int]$Matches[1] }
+    if ($l -match '^Content-Type:\s*(.+)$') { $ctype = $Matches[1].Trim() }
     if ($l -match '^Origin:\s*(.*)$') { if ($Matches[1].Trim() -ne 'null') { $originBad = $true } }
   }
+  if ($len -gt 12MB) { $len = 0 }
   $body = New-Object byte[] $len
   $got = 0
   while ($got -lt $len) { $n = $stream.Read($body, $got, $len - $got); if ($n -le 0) { break }; $got += $n }
-  return @{ line = $lines[0]; body = $body; originBad = $originBad }
+  return @{ line = $lines[0]; body = $body; originBad = $originBad; ctype = $ctype }
 }
 
 while ($true) {
@@ -408,12 +462,20 @@ while ($true) {
     if ($method -eq 'OPTIONS') { Send-Response $stream 204 'text/plain' ([byte[]]@()); continue }
     # every real endpoint needs the token, checked first
     if (-not (Test-TokenEqual (Get-Query $target 't') $Token)) { Send-Json $stream 403 @{ ok = $false; error = 'token' }; continue }
-    if ($path -eq '/ping') { Send-Json $stream 200 @{ ok = $true; app = 'iolst-helper'; version = 4; update = $true }; continue }
+    if ($path -eq '/ping') { Send-Json $stream 200 @{ ok = $true; app = 'iolst-helper'; version = 6; update = $true; feedback = $true; pc = $env:COMPUTERNAME; user = $env:USERNAME }; continue }
     if ($path -eq '/ifm-photo') {
       # starts the lookup in the background; the tool polls /ifm-result
       $c = Get-Query $target 'code'
       if (($c + '').Trim().ToUpper() -notmatch '^[A-Z0-9][A-Z0-9\-\.]{1,24}$') { Send-Json $stream 200 @{ ok = $false; error = 'invalid code' }; continue }
       Send-Json $stream 200 @{ pending = $true; id = (Start-Lookup $c) }; continue
+    }
+    if ($path -eq '/feedback') {
+      # forwards the tool's feedback form (multipart, with attachments) to FormSubmit, which mails it
+      if ($method -ne 'POST' -or -not $req.ctype.StartsWith('multipart/form-data') -or $req.body.Length -eq 0) { Send-Json $stream 400 @{ ok = $false; error = 'bad request' }; continue }
+      $withFiles = ((Get-Query $target 'files') -eq '1')
+      $res = Send-Feedback $req.body $req.ctype $withFiles
+      Send-Json $stream 200 $res
+      continue
     }
     if ($path -eq '/update/check') {
       try { $m = Get-UpdateManifest; Send-Json $stream 200 @{ ok = $true; manifest = $m } }
