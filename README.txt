@@ -1,4 +1,4 @@
-IO-Link Schema Tool V27.14
+IO-Link Schema Tool V27.15
 =========================
 
 INSTALL (once, no admin rights needed)
