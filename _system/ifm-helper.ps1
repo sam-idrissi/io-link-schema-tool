@@ -125,13 +125,14 @@ function Send-Feedback([byte[]]$body, [string]$ctype, [bool]$withFiles) {
   $waits = @(4, 12, 30)
   for ($try = 1; $true; $try++) {
     $res = Send-FeedbackOnce $body $ctype $withFiles
-    if ($res.ok -or -not $res.retry -or $try -gt $waits.Count) { $res.Remove('retry'); if (-not $res.ok -and $try -gt 1) { $res.error = $res.error + ' (tried ' + $try + ' times)' }; return $res }
+    if ($res.ok -or -not $res.retry -or $try -gt $waits.Count) { $res.temporary = [bool]$res.retry; $res.Remove('retry'); if (-not $res.ok -and $try -gt 1) { $res.error = $res.error + ' (tried ' + $try + ' times)' }; return $res }
     Write-Log ("feedback: attempt " + $try + " failed (" + $res.error + "), trying again in " + $waits[$try - 1] + " s")
     Start-Sleep -Seconds $waits[$try - 1]
   }
 }
 function Send-FeedbackOnce([byte[]]$body, [string]$ctype, [bool]$withFiles) {
   $t0 = Get-Date
+  $uploaded = $false
   $url = $(if ($withFiles) { 'https://formsubmit.co/' } else { 'https://formsubmit.co/ajax/' }) + $FeedbackTo
   $resp = $null
   try {
@@ -143,10 +144,13 @@ function Send-FeedbackOnce([byte[]]$body, [string]$ctype, [bool]$withFiles) {
     $wr.Headers['Origin'] = 'https://github.com'
     $wr.UserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0'
     $wr.AllowAutoRedirect = $false
-    $wr.Timeout = 60000; $wr.ReadWriteTimeout = 60000
+    # FormSubmit's form endpoint (with attachments) can take more than a minute to answer although the mail
+    # goes out (seen 2026-12-17): once the whole form is uploaded, no answer within 25 s counts as sent
+    $wr.Timeout = 25000; $wr.ReadWriteTimeout = 60000
     $wr.UseDefaultCredentials = $true
     $wr.ContentLength = $body.Length
     $rs = $wr.GetRequestStream(); $rs.Write($body, 0, $body.Length); $rs.Close()
+    $uploaded = $true
     try { $resp = $wr.GetResponse() } catch [Net.WebException] { $resp = $_.Exception.Response; if (-not $resp) { throw } }
     $code = [int]$resp.StatusCode
     $loc = ''; try { $loc = [string]$resp.Headers['Location'] } catch {}
@@ -178,6 +182,10 @@ function Send-FeedbackOnce([byte[]]$body, [string]$ctype, [bool]$withFiles) {
     # no connection at all (DNS, refused, TLS): nothing was delivered, so trying again is safe; a timeout is not
     # retried (the form may have arrived)
     $st = ''; try { $st = [string]$_.Exception.InnerException.Status; if (-not $st) { $st = [string]$_.Exception.Status } } catch {}
+    if ($uploaded -and ($st -eq 'Timeout' -or $_.Exception.Message -match '(?i)time.?out')) {
+      Write-Log ("feedback: form fully uploaded, no answer after " + [int]((Get-Date) - $t0).TotalSeconds + " s -> counted as sent")
+      return @{ ok = $true; slow = $true }
+    }
     return @{ ok = $false; retry = ($st -ne 'Timeout'); error = 'the mail service could not be reached (' + $_.Exception.Message + ')' }
   } finally { if ($resp) { try { $resp.Close() } catch {} } }
 }
@@ -278,14 +286,44 @@ function Start-Lookup([string]$code) {
   return $id
 }
 # Feedback is sent in a background job too: FormSubmit can take a minute, and saving must not wait for it.
-function Start-FeedbackJob([byte[]]$body, [string]$ctype, [bool]$withFiles) {
+# Each feedback is first written to an outbox folder (%LOCALAPPDATA%\IO-Link Schema Tool\outbox) and only
+# removed once it was sent (or refused for good). The helper keeps running when the tool window is closed,
+# and a feedback that was still waiting (helper stopped, PC shut down, no network) is sent at the next start.
+$Outbox = Join-Path $ConfigDir 'outbox'
+function Start-FeedbackJob([byte[]]$body, [string]$ctype, [bool]$withFiles, [string]$id = '') {
+  if (-not $id) {
+    $id = [guid]::NewGuid().ToString('N').Substring(0, 12)
+    try {
+      if (-not (Test-Path -LiteralPath $Outbox)) { [void](New-Item -ItemType Directory -Path $Outbox) }
+      [IO.File]::WriteAllBytes((Join-Path $Outbox ($id + '.bin')), $body)
+      [IO.File]::WriteAllText((Join-Path $Outbox ($id + '.json')), (@{ ctype = $ctype; files = $withFiles; created = (Get-Date).ToString('o') } | ConvertTo-Json -Compress))
+    } catch { Write-Log ("feedback: could not write outbox: " + $_.Exception.Message) }
+  }
+  $script = "param(`$body, `$ctype, `$withFiles, `$LogFile, `$FeedbackTo, `$UpdateRepo, `$outBase)`n" + $LookupLib + "`n" +
+    "`$r = Send-Feedback `$body `$ctype `$withFiles`n" +
+    "if (`$r.ok -or -not `$r.temporary) { Remove-Item -LiteralPath (`$outBase + '.bin'), (`$outBase + '.json') -Force -ErrorAction SilentlyContinue }`n" +
+    "else { Write-Log 'feedback: kept in the outbox, sent again at the next start of the helper' }`n" +
+    "`$r"
   $ps = [powershell]::Create()
   $ps.RunspacePool = $Pool
-  [void]$ps.AddScript("param(`$body, `$ctype, `$withFiles, `$LogFile, `$FeedbackTo, `$UpdateRepo)`n" + $LookupLib + "`nSend-Feedback `$body `$ctype `$withFiles").AddArgument($body).AddArgument($ctype).AddArgument($withFiles).AddArgument($LogFile).AddArgument($FeedbackTo).AddArgument($UpdateRepo)
-  $id = [guid]::NewGuid().ToString('N').Substring(0, 12)
+  [void]$ps.AddScript($script).AddArgument($body).AddArgument($ctype).AddArgument($withFiles).AddArgument($LogFile).AddArgument($FeedbackTo).AddArgument($UpdateRepo).AddArgument((Join-Path $Outbox $id))
   $Jobs[$id] = @{ ps = $ps; handle = $ps.BeginInvoke(); code = ('feedback:' + $id); started = Get-Date }
   return $id
 }
+# feedback left in the outbox by an earlier run: send it now (older than 7 days = dropped)
+try {
+  if (Test-Path -LiteralPath $Outbox) {
+    Get-ChildItem -LiteralPath $Outbox -Filter '*.json' | ForEach-Object {
+      $oid = [IO.Path]::GetFileNameWithoutExtension($_.Name); $bin = Join-Path $Outbox ($oid + '.bin')
+      try {
+        $meta = Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json
+        if (-not (Test-Path -LiteralPath $bin) -or ((Get-Date) - [datetime]$meta.created).TotalDays -gt 7) { Remove-Item -LiteralPath $_.FullName, $bin -Force -ErrorAction SilentlyContinue; return }
+        Write-Log ("feedback: sending " + $oid + " from the outbox")
+        [void](Start-FeedbackJob ([IO.File]::ReadAllBytes($bin)) ([string]$meta.ctype) ([bool]$meta.files) $oid)
+      } catch { Write-Log ("feedback: outbox item " + $oid + " failed: " + $_.Exception.Message) }
+    }
+  }
+} catch {}
 function Get-LookupResult([string]$id) {
   $j = $Jobs[$id]
   if (-not $j) { return @{ ok = $false; error = 'unknown lookup (helper restarted?)' } }
@@ -488,7 +526,7 @@ while ($true) {
     if ($method -eq 'OPTIONS') { Send-Response $stream 204 'text/plain' ([byte[]]@()); continue }
     # every real endpoint needs the token, checked first
     if (-not (Test-TokenEqual (Get-Query $target 't') $Token)) { Send-Json $stream 403 @{ ok = $false; error = 'token' }; continue }
-    if ($path -eq '/ping') { Send-Json $stream 200 @{ ok = $true; app = 'iolst-helper'; version = 8; update = $true; feedback = $true; pc = $env:COMPUTERNAME; user = $env:USERNAME }; continue }
+    if ($path -eq '/ping') { Send-Json $stream 200 @{ ok = $true; app = 'iolst-helper'; version = 9; update = $true; feedback = $true; pc = $env:COMPUTERNAME; user = $env:USERNAME }; continue }
     if ($path -eq '/ifm-photo') {
       # starts the lookup in the background; the tool polls /ifm-result
       $c = Get-Query $target 'code'
