@@ -1,4 +1,4 @@
-IO-Link Schema Tool V27.17
+IO-Link Schema Tool V27.18
 =========================
 
 INSTALL (once, no admin rights needed)
@@ -26,6 +26,8 @@ FEEDBACK (from V27)
 - Click "Feedback" under the title: choose Bug report or Feature request, write a title and
   a description, add attachments (screenshots, the open schema; max 10 MB) and click Send.
   It arrives by e-mail. Works best when the tool is started with its desktop shortcut.
+  With attachments it is sent through your own Outlook (classic Outlook), so it also
+  appears in your Sent Items; without classic Outlook the free FormSubmit service is used.
 
 WHERE IS MY DATA?
 - In THIS folder (keep it, e.g. in OneDrive), when you start the tool with its desktop shortcut:

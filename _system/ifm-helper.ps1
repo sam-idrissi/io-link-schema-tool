@@ -192,6 +192,63 @@ function Send-FeedbackOnce([byte[]]$body, [string]$ctype, [bool]$withFiles) {
     return @{ ok = $false; retry = (-not $uploaded -or $st -ne 'Timeout'); error = 'the mail service could not be reached (' + $_.Exception.Message + ')' }
   } finally { if ($resp) { try { $resp.Close() } catch {} } }
 }
+# Feedback with attachments goes first through the user's own (classic) Outlook: FormSubmit often drops or
+# refuses attachments (HTTP 500/525, minutes of waiting). The multipart form the tool sent is taken apart
+# (Latin-1 keeps every byte), the files are saved in a temp folder and attached. No classic Outlook (or any
+# error) -> $null and the caller goes on with FormSubmit.
+function Split-Multipart([byte[]]$body, [string]$ctype) {
+  if ($ctype -notmatch 'boundary=("?)([^";]+)\1') { return $null }
+  $b = '--' + $Matches[2]
+  $lat = [Text.Encoding]::GetEncoding(28591)
+  $fields = [ordered]@{}; $files = @()
+  foreach ($p in ($lat.GetString($body) -split [regex]::Escape($b))) {
+    $i = $p.IndexOf("`r`n`r`n"); if ($i -lt 0) { continue }
+    $head = $p.Substring(0, $i); $val = $p.Substring($i + 4)
+    if ($val.EndsWith("`r`n")) { $val = $val.Substring(0, $val.Length - 2) }
+    if ($head -notmatch 'name="([^"]*)"') { continue }
+    $name = [Text.Encoding]::UTF8.GetString($lat.GetBytes($Matches[1]))
+    if ($head -match 'filename="([^"]*)"') {
+      $fn = [Text.Encoding]::UTF8.GetString($lat.GetBytes($Matches[1]))
+      if ($fn) { $files += @{ name = $fn; bytes = $lat.GetBytes($val) } }
+    } else { $fields[$name] = [Text.Encoding]::UTF8.GetString($lat.GetBytes($val)) }
+  }
+  return @{ fields = $fields; files = $files }
+}
+function Send-FeedbackOutlook([byte[]]$body, [string]$ctype) {
+  $tmp = $null; $ol = $null
+  try {
+    $mp = Split-Multipart $body $ctype
+    if (-not $mp) { return $null }
+    $wasRunning = [bool](Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue)
+    try { $ol = New-Object -ComObject Outlook.Application } catch { Write-Log ("feedback: no classic Outlook (" + $_.Exception.Message + ")"); return $null }
+    $m = $ol.CreateItem(0)
+    $m.To = $FeedbackTo
+    $m.Subject = $(if ($mp.fields['_subject']) { $mp.fields['_subject'] } else { 'IO-Link Schema Tool feedback' })
+    $lines = @()
+    foreach ($k in $mp.fields.Keys) { if (-not $k.StartsWith('_')) { $lines += ($k + ': ' + $mp.fields[$k]) } }
+    $m.Body = ($lines -join "`r`n") + "`r`n`r`n(sent by the IO-Link Schema Tool via Outlook)"
+    $tmp = Join-Path $env:TEMP ('iolst-fb-' + [guid]::NewGuid().ToString('N'))
+    [void](New-Item -ItemType Directory -Path $tmp)
+    $n = 0
+    foreach ($f in $mp.files) {
+      $n++; $safe = ($f.name -replace '[\\/:*?"<>|]', '_'); if (-not $safe) { $safe = 'attachment' + $n }
+      $dir = Join-Path $tmp ([string]$n); [void](New-Item -ItemType Directory -Path $dir)
+      $fp = Join-Path $dir $safe; [IO.File]::WriteAllBytes($fp, $f.bytes)
+      [void]$m.Attachments.Add($fp)
+    }
+    $m.Send()
+    # Outlook started only for this mail: push it out of the Outbox before Outlook closes again
+    if (-not $wasRunning) { try { $ol.GetNamespace('MAPI').SendAndReceive($false) } catch {}; Start-Sleep -Seconds 15 }
+    Write-Log ("feedback: sent via Outlook with " + $n + " attachment(s)" + $(if ($wasRunning) { '' } else { ' (Outlook was started for it)' }))
+    return @{ ok = $true; via = 'outlook' }
+  } catch {
+    Write-Log ("feedback: Outlook failed: " + $_.Exception.Message)
+    return $null
+  } finally {
+    if ($ol) { try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($ol) } catch {} }
+    if ($tmp) { Start-Sleep -Seconds 2; Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+  }
+}
 # Safety net: when the form with attachments can't be sent, send the text without them (AJAX endpoint) so the
 # report is never lost. The multipart body is handled as Latin-1 text, which keeps every byte as it is.
 function Remove-FeedbackFiles([byte[]]$body, [string]$ctype, [string]$why) {
@@ -328,7 +385,8 @@ function Start-FeedbackJob([byte[]]$body, [string]$ctype, [bool]$withFiles, [str
     } catch { Write-Log ("feedback: could not write outbox: " + $_.Exception.Message) }
   }
   $script = "param(`$body, `$ctype, `$withFiles, `$LogFile, `$FeedbackTo, `$UpdateRepo, `$outBase)`n" + $LookupLib + "`n" +
-    "`$r = Send-Feedback `$body `$ctype `$withFiles`n" +
+    "`$r = `$null; if (`$withFiles) { `$r = Send-FeedbackOutlook `$body `$ctype }`n" +
+    "if (-not `$r) { `$r = Send-Feedback `$body `$ctype `$withFiles }`n" +
     "if (-not `$r.ok -and `$withFiles) { `$lite = Remove-FeedbackFiles `$body `$ctype ([string]`$r.error); if (`$lite) { Write-Log ('feedback: sending the text again without attachments (' + `$r.error + ')'); `$r2 = Send-Feedback `$lite `$ctype `$false; if (`$r2.ok) { `$r = @{ ok = `$true; nofiles = `$true; error = `$r.error } } } }`n" +
     "if (`$r.ok -or -not `$r.temporary) { Remove-Item -LiteralPath (`$outBase + '.bin'), (`$outBase + '.json') -Force -ErrorAction SilentlyContinue }`n" +
     "else { Write-Log 'feedback: kept in the outbox, sent again at the next start of the helper' }`n" +
@@ -555,7 +613,7 @@ while ($true) {
     if ($method -eq 'OPTIONS') { Send-Response $stream 204 'text/plain' ([byte[]]@()); continue }
     # every real endpoint needs the token, checked first
     if (-not (Test-TokenEqual (Get-Query $target 't') $Token)) { Send-Json $stream 403 @{ ok = $false; error = 'token' }; continue }
-    if ($path -eq '/ping') { Send-Json $stream 200 @{ ok = $true; app = 'iolst-helper'; version = 10; update = $true; feedback = $true; pc = $env:COMPUTERNAME; user = $env:USERNAME }; continue }
+    if ($path -eq '/ping') { Send-Json $stream 200 @{ ok = $true; app = 'iolst-helper'; version = 11; update = $true; feedback = $true; pc = $env:COMPUTERNAME; user = $env:USERNAME }; continue }
     if ($path -eq '/ifm-photo') {
       # starts the lookup in the background; the tool polls /ifm-result
       $c = Get-Query $target 'code'
