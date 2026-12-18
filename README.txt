@@ -108,6 +108,25 @@ CONTROLS
 - Middle mouse button drag = pan, mouse wheel = zoom.
 - Drag a frame by its title bar = everything inside moves along (Alt+drag = frame only).
 
+CABLE TYPES AND PROTOCOLS
+- Select a cable -> "Cable type": Ethernet OT (green), IoT / IT Ethernet (blue), CAN (purple),
+  Safety bus (orange, dashed), Encoder (brown), DI, DO, AI, AO, IO-Link, power.
+- Ethernet OT, CAN, Safety bus and Encoder also have a "Protocol" list (e.g. Profinet, EtherCAT,
+  CANopen, J1939, FSoE, HTL). The protocol name is shown as the cable label.
+  Older schemas: an Ethernet OT cable without a protocol is Profinet.
+
+NEW PARTS
+- Network & PLC -> "CAN bus line": a horizontal bus with 2-10 taps (choose the number in the
+  panel) and a 120 ohm terminator at each end.
+- Gateways & IT: CR3171, AE2100, AE2400 (2x Ethernet, CAN, power, 4G/WiFi; rename freely), and
+  symbols for Cloud (moneo cloud / AWS / Azure / custom name), On-premises server, IT / PC,
+  MQTT broker and OPC UA server.
+- Text & frames -> "Image frame": a photo or floor plan as background, always behind everything.
+  Add the photo in the panel (or paste / drop it while the frame is selected), set the opacity
+  (default 40%), drag the corner to resize, and Lock it so it can't be moved by accident
+  (click the lock badge to select it again). It is part of the PNG / SVG export.
+  With a project folder the original photo is also saved in IMG.
+
 VALVES (port names as on datasheets)
 - Y1 / Y2 = coil, driven by a DO (orange).  S1 / S2 = position feedback, to a DI (blue).
 
