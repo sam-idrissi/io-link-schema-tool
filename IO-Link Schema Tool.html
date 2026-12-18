@@ -66,18 +66,6 @@
   .upd-state{font-size:11px; color:var(--muted); margin-top:4px;}
   .upd-state:empty{display:none;}
 .upd-sep{color:var(--muted); margin:0 6px; font-size:11px;}
-  .fb-box{width:min(560px,100%);}
-  .fb-body{padding:12px 18px 4px; display:flex; flex-direction:column; gap:10px; overflow:auto;}
-  .fb-body label.fb-l{font-size:12px; font-weight:600; display:block; margin-bottom:4px;}
-  .fb-types{display:flex; gap:8px;}
-  .fb-types label{flex:1; display:flex; align-items:center; gap:6px; border:1px solid var(--border); border-radius:8px; padding:8px 10px; cursor:pointer; font-size:13px;}
-  .fb-types label.on{border-color:var(--accent); color:var(--accent); font-weight:600;}
-  .fb-body input[type=text], .fb-body textarea{width:100%; box-sizing:border-box; border:1px solid var(--border); border-radius:6px; background:var(--input-bg); color:var(--text); padding:7px 9px; font:inherit; font-size:13px;}
-  .fb-body textarea{min-height:130px; resize:vertical;}
-  .fb-files{font-size:12px; color:var(--muted);}
-  .fb-files ul{margin:4px 0 0; padding-left:16px;}
-  .fb-files li button{border:none; background:none; color:#C62828; cursor:pointer; font-size:12px;}
-  .fb-meta{font-size:11.5px; color:var(--muted);}
   .app-sub{color:var(--muted); font-size:11px; margin-top:2px;}
   .app-ver{font-weight:600; font-size:11px; color:var(--muted); background:var(--btn-bg); border:1px solid var(--border); border-radius:4px; padding:1px 5px; margin-left:4px; vertical-align:2px;}
   button.app-ver{cursor:pointer; font-family:inherit;}
@@ -301,7 +289,7 @@
   <aside class="sidebar" id="sidebar">
     <div class="sb-section">
       <div class="app-title">IO-Link Schema Tool <button class="app-ver" id="appVer" title="What's new in each version">V27.19</button> <button class="whatsnew-link" id="whatsNewBtn">What's new</button></div>
-      <div class="upd-row"><button class="btn small upd-btn" id="checkUpdBtn" title="Look for a newer version now">🔄 Check for updates</button><button class="btn small upd-btn fb" id="feedbackBtn" title="Report a bug or ask for something new">💬 Feedback</button></div><div class="upd-state" id="updState"></div>
+      <div class="upd-row"><button class="btn small upd-btn" id="checkUpdBtn" title="Look for a newer version now">🔄 Check for updates</button><button class="btn small upd-btn fb" id="feedbackBtn" title="Report a bug or ask for something new: opens a new mail in your mail program">💬 Feedback</button></div><div class="upd-state" id="updState"></div>
       <div class="app-sub">Electrical architecture for customer schemas</div>
     </div>
 
@@ -1122,179 +1110,35 @@ async function showUpdatePrompt(m){
 }
 
 /* ---------- Feedback (bug report / feature request) ----------
-   Sent by e-mail through FormSubmit (free, no account). FEEDBACK_TO is the FormSubmit form id (the random
-   string FormSubmit gives after the address was confirmed once). With the helper (desktop shortcut) the
-   helper forwards the form (works from a local file and through the company proxy); without it the browser
-   posts directly. Subject: "[Bug report] <title>" or "[Feature request] <title>". */
-const FEEDBACK_TO = "Thomas.van.damme@ifm.com";   // replace by the FormSubmit random id after activation
-const FEEDBACK_CC = "sam.idrissi@ifm.com";   // also receives every feedback mail (FormSubmit _cc / Outlook CC)
-const FEEDBACK_MAX = 10 * 1024 * 1024;
-function feedbackReady(){ return /^[A-Za-z0-9._@+-]{6,80}$/.test(FEEDBACK_TO) && FEEDBACK_TO.indexOf("__")<0; }
-function fmtSize(n){ return n < 1024*1024 ? Math.max(1, Math.round(n/1024)) + " KB" : (n/1024/1024).toFixed(1) + " MB"; }
-async function helperPcInfo(){
-  if (!helperToken) return null;
-  try{ const j = await helperGet("/ping"); return (j && j.ok) ? j : null; }catch(e){ return null; }
+   The Feedback button opens the user's own mail program (mailto:) with a short template. Nothing is sent
+   by the tool itself and no data goes to an outside service: the user reads the mail, adds screenshots or the
+   schema file if they want, and sends it from their own mailbox. */
+const FEEDBACK_TO = "thomas.van.damme@ifm.com";
+function feedbackMailto(){
+  const subject = "IO-Link Schema Tool " + APP_VERSION + " feedback";
+  const body = [
+    "Type (bug report / feature request): ",
+    "",
+    "What happened / what would you like?",
+    "",
+    "",
+    "For a bug: what did you do, what did you expect, what happened instead?",
+    "",
+    "",
+    "(Screenshots or the schema file (Save, Ctrl+S) can be attached to this mail.)",
+    "",
+    "Tool version: " + APP_VERSION
+  ].join("\r\n");
+  return "mailto:" + FEEDBACK_TO + "?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
 }
-let feedbackDraft = null;     // text + attachments of a feedback that could not be sent (restored on reopen)
-let feedbackSending = false;
-function showFeedback(){
-  if (document.getElementById("fbOverlay")) return;
-  const draft = feedbackDraft; feedbackDraft = null;
-  const ov = h("div",{class:"cl-overlay", id:"fbOverlay"});
-  const box = h("div",{class:"cl-box fb-box"});
-  const close = h("button",{class:"btn small", text:"Close"});
-  box.appendChild(h("div",{class:"cl-head"},[ h("span",{text:"Feedback \u2014 report a bug or ask for something new"}), close ]));
-  const body = h("div",{class:"fb-body"});
-  // type
-  let type = draft ? draft.type : "Bug report";
-  const types = h("div",{class:"fb-types"});
-  const mkType = (val, label)=>{
-    const r = h("input",{type:"radio", name:"fbType"}); r.checked = (val===type);
-    const l = h("label",{class: val===type ? "on" : ""},[ r, document.createTextNode(label) ]);
-    r.onchange = ()=>{ type = val; types.querySelectorAll("label").forEach(x=> x.classList.toggle("on", x===l)); };
-    return l;
-  };
-  types.appendChild(mkType("Bug report", "\uD83D\uDC1E Bug report"));
-  types.appendChild(mkType("Feature request", "\u2728 Feature request (something new)"));
-  body.appendChild(types);
-  const title = h("input",{type:"text", maxlength:"120", placeholder:"Short title, e.g. \u201CCable jumps when I move a frame\u201D"});
-  body.appendChild(h("div",{},[ h("label",{class:"fb-l", text:"Title"}), title ]));
-  const desc = h("textarea",{placeholder:"What happened / what would you like? For a bug: what did you do, what did you expect, what happened instead."});
-  body.appendChild(h("div",{},[ h("label",{class:"fb-l", text:"Description"}), desc ]));
-  const name = h("input",{type:"text", maxlength:"80", placeholder:"Your name (optional, so we can ask you more)"});
-  try{ name.value = localStorage.getItem("iolst-fb-name") || ""; }catch(e){}
-  if (draft){ title.value = draft.title; desc.value = draft.desc; name.value = draft.name; }
-  body.appendChild(h("div",{},[ h("label",{class:"fb-l", text:"Your name"}), name ]));
-  // attachments
-  let files = draft ? draft.files.slice() : [];
-  const fileIn = h("input",{type:"file", multiple:"multiple", style:"display:none"});
-  const addBtn = h("button",{class:"btn small", text:"+ Add attachment"});
-  const shotBtn = h("button",{class:"btn small", text:"+ Add this schema (.json)", title:"Attach the open schema as a project file"});
-  const list = h("div",{class:"fb-files"});
-  const renderFiles = ()=>{
-    list.innerHTML = "";
-    const total = files.reduce((a,f)=> a + f.size, 0);
-    list.appendChild(document.createTextNode(files.length ? files.length + " attachment(s), " + fmtSize(total) + " of max 10 MB" + (total > FEEDBACK_MAX ? " \u2014 too big, remove something" : "") : "No attachments (screenshots can also be pasted with Ctrl+V here)"));
-    if (files.length){
-      const ul = h("ul");
-      files.forEach((f,i)=>{ const rm = h("button",{text:"remove"}); rm.onclick = ()=>{ files.splice(i,1); renderFiles(); }; ul.appendChild(h("li",{},[ document.createTextNode(f.name + " (" + fmtSize(f.size) + ") "), rm ])); });
-      list.appendChild(ul);
-    }
-  };
-  const addFiles = (fl)=>{ for (const f of fl) files.push(f); renderFiles(); };
-  addBtn.onclick = ()=> fileIn.click();
-  fileIn.onchange = ()=>{ addFiles(fileIn.files); fileIn.value = ""; };
-  shotBtn.onclick = ()=>{
-    try{
-      const nm = String(state.title || "schema").replace(/[\\/:*?"<>|]+/g, "_") + ".json";
-      addFiles([ new File([projectPayloadBlob()], nm, {type:"application/json"}) ]);
-    }catch(e){ setStatus("Could not attach the schema: " + (e && e.message || e), "err"); }
-  };
-  box.addEventListener("paste", (e)=>{
-    const items = (e.clipboardData && e.clipboardData.files) ? e.clipboardData.files : [];
-    if (items.length){ e.preventDefault(); e.stopPropagation(); addFiles(Array.from(items).map((f,i)=> new File([f], f.name && f.name!=="image.png" ? f.name : "screenshot-" + (files.length+i+1) + ".png", {type:f.type}))); }
-  }, true);
-  box.addEventListener("dragover", (e)=>{ e.preventDefault(); e.stopPropagation(); }, true);
-  box.addEventListener("drop", (e)=>{ e.preventDefault(); e.stopPropagation(); if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files); }, true);
-  body.appendChild(h("div",{},[ h("label",{class:"fb-l", text:"Attachments"}), h("div",{class:"row", style:"display:flex; gap:6px; flex-wrap:wrap;"},[addBtn, shotBtn]), list, fileIn ]));
-  const meta = h("div",{class:"fb-meta", text:"Added automatically: tool version " + APP_VERSION + ", PC name, open schema title."});
-  body.appendChild(meta);
-  renderFiles();
-  box.appendChild(body);
-  const msg = h("div",{class:"upd-msg", text: feedbackReady() ? "" : "Feedback is not set up in this version yet."});
-  box.appendChild(msg);
-  const send = h("button",{class:"btn primary", text:"Send"});
-  const cancel = h("button",{class:"btn", text:"Cancel"});
-  box.appendChild(h("div",{class:"upd-actions"},[cancel, send]));
-  ov.appendChild(box);
-  const shut = ()=>{ ov.remove(); document.removeEventListener("keydown", onKey, true); };
-  const onKey = (e)=>{ if (e.key==="Escape"){ e.stopPropagation(); shut(); } else e.stopPropagation(); };
-  close.onclick = shut; cancel.onclick = shut;
-  document.addEventListener("keydown", onKey, true);
-  send.onclick = async ()=>{
-    const t = title.value.trim(), d = desc.value.trim();
-    msg.className = "upd-msg err";
-    if (!feedbackReady()){ msg.textContent = "Feedback is not set up in this version yet."; return; }
-    if (!t){ msg.textContent = "Please give a short title."; title.focus(); return; }
-    if (!d){ msg.textContent = "Please describe the bug or the request."; desc.focus(); return; }
-    const total = files.reduce((a,f)=> a + f.size, 0);
-    if (total > FEEDBACK_MAX){ msg.textContent = "Attachments are " + fmtSize(total) + ": max 10 MB together. Remove something."; return; }
-    try{ localStorage.setItem("iolst-fb-name", name.value.trim()); }catch(e){}
-    // Sending happens in the background: the popup closes at once, a message tells how it went.
-    // If it fails, the text and attachments come back when Feedback is opened again.
-    const d0 = {type, title:t, desc:d, name:name.value.trim(), files:files.slice()};
-    shut();
-    sendFeedbackInBackground(d0);
-  };
-  document.body.appendChild(ov);
-  setTimeout(()=> title.focus(), 30);
+function openFeedbackMail(){
+  const a = document.createElement("a");
+  a.href = feedbackMailto();
+  a.rel = "noopener";
+  document.body.appendChild(a); a.click(); a.remove();
+  showToast("\u2709 Your mail program opens with a new mail to " + FEEDBACK_TO + ". Nothing opens? Mail your feedback to that address yourself.", [{label:"OK"}]);
 }
-async function sendFeedbackInBackground(dr){
-  if (feedbackSending){ feedbackDraft = dr; showToast("A feedback is still being sent. Wait a moment and try again.", [{label:"OK"}]); return; }
-  feedbackSending = true;
-  const total = dr.files.reduce((a,f)=> a + f.size, 0);
-  showToast("\u2709 Sending your " + dr.type.toLowerCase() + " in the background" + (dr.files.length ? " (" + fmtSize(total) + ")" : "") + "... You can keep working" + (helperToken ? ", or even close the tool: it is sent anyway." : "."), [{label:"OK"}]);
-  let res = null;
-  try{
-    const pc = await helperPcInfo();
-    const fd = new FormData();
-    fd.append("_subject", "[" + dr.type + "] " + dr.title);
-    fd.append("_template", "table");
-    fd.append("_captcha", "false");
-    if (FEEDBACK_CC) fd.append("_cc", FEEDBACK_CC);
-    fd.append("Type", dr.type);
-    fd.append("Title", dr.title);
-    fd.append("Description", dr.desc);
-    fd.append("Name", dr.name || "-");
-    fd.append("Tool version", APP_VERSION);
-    fd.append("PC", pc && pc.pc ? pc.pc + (pc.user ? " (" + pc.user + ")" : "") : "unknown (tool opened without its shortcut)");
-    fd.append("Open schema", state.title || "-");
-    fd.append("Browser", navigator.userAgent);
-    dr.files.forEach((f,i)=> fd.append("attachment" + (i+1), f, f.name));
-    if (dr.files.length) fd.append("_next", "https://github.com/" + UPDATE_REPO);   // form endpoint (with files) redirects there
-    try{
-      if (pc && pc.feedback){
-        const r = await fetch(HELPER_BASE + "/feedback?t=" + encodeURIComponent(helperToken) + "&files=" + (dr.files.length ? 1 : 0), {method:"POST", body:fd, cache:"no-store"});
-        res = await r.json();
-        // helper 6+: sends in its own background job, we ask for the result now and then
-        const t0 = Date.now();
-        while (res && res.pending && Date.now() - t0 < 490000){
-          await new Promise(r=> setTimeout(r, 2000));
-          try{ res = await helperGet("/feedback-result?id=" + encodeURIComponent(res.id)); }catch(e){ /* helper busy: ask again */ }
-        }
-        if (res && res.pending) res = {ok:false, error:"no answer from the mail service in time (it may still arrive)"};
-      } else if (dr.files.length){
-        // FormSubmit's AJAX endpoint drops attachments: post to the normal form endpoint. The answer is a
-        // cross-origin redirect the browser can't read, so "no network error" counts as sent.
-        await fetch("https://formsubmit.co/" + FEEDBACK_TO, {method:"POST", body:fd, mode:"no-cors"});
-        res = {ok:true};
-      } else {
-        fd.append("_url", "https://github.com/" + UPDATE_REPO);
-        const r = await fetch("https://formsubmit.co/ajax/" + FEEDBACK_TO, {method:"POST", body:fd, headers:{Accept:"application/json"}});
-        const j = await r.json().catch(()=> ({}));
-        res = (r.ok && (j.success===true || j.success==="true")) ? {ok:true} : {ok:false, error: j.message || ("HTTP " + r.status)};
-      }
-    }catch(e){
-      res = {ok:false, error: pc ? "no answer from the helper" : "no connection to the mail service (start the tool with its desktop shortcut and try again)"};
-    }
-  } finally { feedbackSending = false; }
-  if (res && res.ok && res.nofiles){
-    feedbackDraft = null;
-    showToast("\u2714 Your " + dr.type.toLowerCase() + " \u201C" + dr.title + "\u201D was sent, but WITHOUT the attachments (the mail service refused them: " + (res.error || "unknown") + "). Please mail the attachments separately.", [{label:"OK"}]);
-    setStatus("Feedback sent without attachments: " + dr.title, "err");
-  } else if (res && res.ok){
-    showToast("\u2714 Thank you! Your " + dr.type.toLowerCase() + " \u201C" + dr.title + "\u201D was sent" + (res.via==="outlook" ? " with its attachments through your Outlook (see your Sent Items)." : "."), [{label:"OK"}]);
-    setStatus("Feedback sent: " + dr.title, "ok");
-    const tt = document.getElementById("toast"), m = tt.textContent;
-    setTimeout(()=>{ if (tt.textContent===m) tt.style.display = "none"; }, 8000);
-  } else {
-    feedbackDraft = dr;
-    const why = (res && res.error) || "unknown error";
-    setStatus("Feedback not sent: " + why, "err");
-    showToast("\u26A0 Your feedback \u201C" + dr.title + "\u201D could not be sent: " + why + ". Your text and attachments are kept.", [{label:"Try again", primary:true, run: showFeedback}, {label:"Later"}]);
-  }
-}
-document.getElementById("feedbackBtn").onclick = showFeedback;
+document.getElementById("feedbackBtn").onclick = openFeedbackMail;
 
 /* ---------- helper-backed data folder ----------
    The desktop shortcut starts the helper and opens the tool with #helper=<token>.
@@ -4073,20 +3917,24 @@ async function getPhotoFromIfm(comp){
   while (res && res.pending){
     await new Promise(r=> setTimeout(r, 1000));
     const secs = Math.round((Date.now()-t0)/1000);
-    setStatus("Looking up " + code + " on ifm.com... (" + secs + " s" + (secs>8 ? ", ifm.com is slow or refusing: trying via Edge" : "") + ")", "ok");
+    setStatus("Looking up " + code + " on ifm.com... (" + secs + " s)", "ok");
     try{ res = await helperGet("/ifm-result?id=" + encodeURIComponent(res.id)); }
     catch(e){ res = {ok:false, error:"lost contact with the helper"}; }
     if (Date.now()-t0 > 160000){ res = {ok:false, error:"no answer after 2.5 minutes"}; break; }
   }
   if (!res || !res.ok){
     const why = res && res.error || "unknown error";
+    const refused = !!(res && res.refused);
     if (why==="not found") setStatus("Not found: ifm.com has no photo for " + code + ". Add the photo manually with + Add photo.", "err");
+    else if (refused) setStatus("ifm.com refused the automatic look-up for " + code + " (website protection). Open the product page and drag the photo in.", "err");
     else setStatus("Error while looking up " + code + ": " + String(why).slice(0, 140) + ".", "err");
     // fallback that always works: open the ifm page in a window, the user drags the photo onto the tool (saved in IMG too)
     const page = "https://www.ifm.com/be/nl/product/" + encodeURIComponent(code);
-    showToast((why==="not found" ? "ifm.com has no photo for " + code + "." : "The helper could not reach ifm.com for " + code + ".") +
-      " Open the ifm page and drag the product photo onto this window (or right-click it → Copy image, then Ctrl+V here).",
-      [ {label:"Open ifm page", primary:true, run: ()=>{ photoTargetId = comp.id; const w = window.open(page, "ifmPhoto", "width=1100,height=850"); if (!w) setStatus("The ifm window was blocked: open " + page + " yourself.", "err"); else setStatus("Drag the product photo from the ifm window onto this window.", "ok"); }},
+    showToast((why==="not found" ? "ifm.com has no photo for " + code + "."
+              : refused ? "ifm.com does not allow the automatic photo look-up for " + code + " right now."
+              : "The helper could not reach ifm.com for " + code + ".") +
+      " Open the product page and drag the product photo onto this window (or right-click it → Copy image, then Ctrl+V here).",
+      [ {label:"Open product page", primary:true, run: ()=>{ photoTargetId = comp.id; const w = window.open(page, "ifmPhoto", "width=1100,height=850"); if (!w) setStatus("The ifm window was blocked: open " + page + " yourself.", "err"); else setStatus("Drag the product photo from the ifm window onto this window.", "ok"); }},
         {label:"Close"} ]);
     return;
   }

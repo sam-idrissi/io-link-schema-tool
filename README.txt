@@ -23,11 +23,10 @@ UPDATES (from V20)
 - Updating from V19 or older to V20: once by hand (run Install.bat of V20).
 
 FEEDBACK (from V27)
-- Click "Feedback" under the title: choose Bug report or Feature request, write a title and
-  a description, add attachments (screenshots, the open schema; max 10 MB) and click Send.
-  It arrives by e-mail. Works best when the tool is started with its desktop shortcut.
-  With attachments it is sent through your own Outlook (classic Outlook), so it also
-  appears in your Sent Items; without classic Outlook the free FormSubmit service is used.
+- Click "Feedback" under the title: your own mail program opens a new mail to
+  thomas.van.damme@ifm.com with a short template. Write the bug or the request, attach
+  screenshots or the schema file (Save, Ctrl+S) if you like, and send it yourself.
+  The tool itself sends nothing.
 
 WHERE IS MY DATA?
 - In THIS folder (keep it, e.g. in OneDrive), when you start the tool with its desktop shortcut:
@@ -83,12 +82,8 @@ PHOTO HELPER (started by the desktop shortcut)
   only the shortcut passes to the tool, and the helper only answers the tool itself (requests
   from web pages are refused).
 - Get from ifm: the helper asks ifm.com (through the company proxy, with your Windows
-  sign-in). If the ifm.com website protection refuses that ("Access Denied" / 403), the helper
-  lets Edge load the product page in the background (headless, no window, separate temporary
-  profile), reads the photo address from it and closes it again. Since V19 this uses no
-  debugging port: Edge only writes the page to a file and exits.
-  If that is refused too, the tool shows the manual route: open the ifm product page and drag
-  the photo onto the tool.
+  sign-in). If the ifm.com website protection refuses that ("Access Denied" / 403), the tool
+  says so at once and offers "Open product page": drag the photo from that page onto the tool.
 - Problems? The log is %LOCALAPPDATA%\IO-Link Schema Tool\helper.log
 - It keeps running until you log off. To stop it: Task Manager -> Windows PowerShell -> End task.
 - After installing a new version: close the tool and start it again with the shortcut.
