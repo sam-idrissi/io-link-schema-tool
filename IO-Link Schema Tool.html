@@ -66,18 +66,6 @@
   .upd-state{font-size:11px; color:var(--muted); margin-top:4px;}
   .upd-state:empty{display:none;}
 .upd-sep{color:var(--muted); margin:0 6px; font-size:11px;}
-  .fb-box{width:min(560px,100%);}
-  .fb-body{padding:12px 18px 4px; display:flex; flex-direction:column; gap:10px; overflow:auto;}
-  .fb-body label.fb-l{font-size:12px; font-weight:600; display:block; margin-bottom:4px;}
-  .fb-types{display:flex; gap:8px;}
-  .fb-types label{flex:1; display:flex; align-items:center; gap:6px; border:1px solid var(--border); border-radius:8px; padding:8px 10px; cursor:pointer; font-size:13px;}
-  .fb-types label.on{border-color:var(--accent); color:var(--accent); font-weight:600;}
-  .fb-body input[type=text], .fb-body textarea{width:100%; box-sizing:border-box; border:1px solid var(--border); border-radius:6px; background:var(--input-bg); color:var(--text); padding:7px 9px; font:inherit; font-size:13px;}
-  .fb-body textarea{min-height:130px; resize:vertical;}
-  .fb-files{font-size:12px; color:var(--muted);}
-  .fb-files ul{margin:4px 0 0; padding-left:16px;}
-  .fb-files li button{border:none; background:none; color:#C62828; cursor:pointer; font-size:12px;}
-  .fb-meta{font-size:11.5px; color:var(--muted);}
   .app-sub{color:var(--muted); font-size:11px; margin-top:2px;}
   .app-ver{font-weight:600; font-size:11px; color:var(--muted); background:var(--btn-bg); border:1px solid var(--border); border-radius:4px; padding:1px 5px; margin-left:4px; vertical-align:2px;}
   button.app-ver{cursor:pointer; font-family:inherit;}
@@ -301,7 +289,7 @@
   <aside class="sidebar" id="sidebar">
     <div class="sb-section">
       <div class="app-title">IO-Link Schema Tool <button class="app-ver" id="appVer" title="What's new in each version">V27.19</button> <button class="whatsnew-link" id="whatsNewBtn">What's new</button></div>
-      <div class="upd-row"><button class="btn small upd-btn" id="checkUpdBtn" title="Look for a newer version now">🔄 Check for updates</button><button class="btn small upd-btn fb" id="feedbackBtn" title="Report a bug or ask for something new">💬 Feedback</button></div><div class="upd-state" id="updState"></div>
+      <div class="upd-row"><button class="btn small upd-btn" id="checkUpdBtn" title="Look for a newer version now">🔄 Check for updates</button><button class="btn small upd-btn fb" id="feedbackBtn" title="Report a bug or ask for something new: opens a new mail in your mail program">💬 Feedback</button></div><div class="upd-state" id="updState"></div>
       <div class="app-sub">Electrical architecture for customer schemas</div>
     </div>
 
@@ -335,6 +323,10 @@
     <details class="pal">
       <summary>Network &amp; PLC <span class="chev">›</span></summary>
       <div class="pal-body" id="palNetwork"></div>
+    </details>
+    <details class="pal">
+      <summary>Gateways &amp; IT <span class="chev">›</span></summary>
+      <div class="pal-body" id="palGateways"></div>
     </details>
     <details class="pal" open>
       <summary>Sensors <span class="chev">›</span></summary>
@@ -421,6 +413,7 @@
       <rect class="canvas-bg" id="canvasBg" x="0" y="0" width="100%" height="100%"></rect>
       <rect id="gridRect" x="0" y="0" width="100%" height="100%" fill="url(#gridPattern)" pointer-events="none"></rect>
       <g id="world">
+        <g id="imageFramesLayer"></g>
         <g id="boxesLayer"></g>
         <g id="connectionsLayer"></g>
         <g id="componentsLayer"></g>
@@ -457,22 +450,53 @@ const SVGNS = "http://www.w3.org/2000/svg";
 
 const PORT_COLORS = {
   IOLINK:"#F2B33D", DI:"#4FC3F7", DO:"#FF7A45", AI:"#69DB7C", AO:"#DA77F2", AUX:"#9CA3AF", ETH:"#6C8EBF",
-  ETH_OT:"#2FA84F", ETH_IT:"#3B82F6", SDI:"#E0514F", SDO:"#B23A38"
+  ETH_OT:"#2FA84F", ETH_IT:"#3B82F6", SDI:"#E0514F", SDO:"#B23A38",
+  CAN:"#7C3AED", SBUS:"#F97316", ENC:"#8B5A2B"
 };
-const PORT_LABELS = {IOLINK:"IO-Link", DI:"DI", DO:"DO", AI:"AI", AO:"AO", AUX:"Aux power", ETH:"Ethernet", ETH_OT:"Profinet", ETH_IT:"IoT", SDI:"Safe DI", SDO:"Safe DO"};
+const PORT_LABELS = {IOLINK:"IO-Link", DI:"DI", DO:"DO", AI:"AI", AO:"AO", AUX:"Aux power", ETH:"Ethernet", ETH_OT:"Ethernet OT", ETH_IT:"IoT", SDI:"Safe DI", SDO:"Safe DO",
+  CAN:"CAN", SBUS:"Safety bus", ENC:"Encoder"};
+// Port types offered in the component inspector (in this order)
+const PORT_TYPE_LIST = ["IOLINK","DI","DO","AI","AO","AUX","ETH_OT","ETH_IT","CAN","SBUS","ENC","SDI","SDO"];
+// Cable types that carry a protocol: the protocol name is the cable label. The first one is the default
+// (an Ethernet OT cable from before V28 has no protocol and counts as Profinet).
+const CABLE_PROTOCOLS = {
+  ETH_OT: ["Profinet","EtherNet/IP","EtherCAT","Modbus TCP","CIP Safety","TCP/UDP"],
+  CAN:    ["CAN","CANopen","J1939"],
+  SBUS:   ["CANopen Safety","CIP Safety","FSoE"],
+  ENC:    ["Sin/Cos","HTL","TTL"]
+};
+const DASHED_CABLES = { SBUS: "7 4" };   // safety bus: dashed line
+function cableProtocol(conn, t){
+  const list = CABLE_PROTOCOLS[t || cableType(conn)];
+  if (!list) return "";
+  return (conn.protocol && list.indexOf(conn.protocol) >= 0) ? conn.protocol : list[0];
+}
+// Legend: one line per cable type, with the protocols it can carry
+const LEGEND = [
+  ["IOLINK","IO-Link"], ["DI","DI"], ["DO","DO"], ["AI","AI"], ["AO","AO"],
+  ["ETH_OT","Ethernet OT: Profinet, EtherNet/IP, EtherCAT, Modbus TCP, CIP Safety, TCP/UDP"],
+  ["ETH_IT","IT Ethernet (IoT)"],
+  ["CAN","CAN: CAN, CANopen, J1939"],
+  ["SBUS","Safety bus (dashed): CANopen Safety, CIP Safety, FSoE"],
+  ["ENC","Encoder: Sin/Cos, HTL, TTL"],
+  ["SDI","Safe DI (OSSD)"], ["SDO","Safe DO"], ["AUX","Power supply"]
+];
 
 const KIND_COLORS = {
   master:"#E8690D", module:"#B9602A", sensor:"#1FA7A0", actuator:"#7C6FD1",
-  power:"#2F9E44", fuse:"#D9A404", plc:"#3B6EA5", network:"#2E7D9A", safety:"#D64545", splitter:"#4B5563", relay:"#8A6D1F", safetyrelay:"#D9A404"
+  power:"#2F9E44", fuse:"#D9A404", plc:"#3B6EA5", network:"#2E7D9A", safety:"#D64545", splitter:"#4B5563", relay:"#8A6D1F", safetyrelay:"#D9A404",
+  gateway:"#0F766E", it:"#475569", canbus:"#7C3AED", imageframe:"#64748B"
 };
 const KIND_LABELS = {
   master:"IO-Link master", module:"I/O module", sensor:"Sensor", actuator:"Actuator/valve",
-  power:"Power supply", fuse:"Fuse", plc:"PLC", network:"Network switch", safety:"Safety", splitter:"Y-splitter", relay:"Relay", safetyrelay:"Safety relay"
+  power:"Power supply", fuse:"Fuse", plc:"PLC", network:"Network switch", safety:"Safety", splitter:"Y-splitter", relay:"Relay", safetyrelay:"Safety relay",
+  gateway:"Gateway", it:"IT / cloud", canbus:"CAN bus line", imageframe:"Image frame"
 };
-const CABLE_TYPES = [["DI","DI"],["DO","DO"],["AI","AI"],["AO","AO"],["IOLINK","IO-Link"],["ETH_OT","Profinet"],["ETH_IT","IoT"],["AUX","Power supply"]];
+const CABLE_TYPES = [["DI","DI"],["DO","DO"],["AI","AI"],["AO","AO"],["IOLINK","IO-Link"],["ETH_OT","Ethernet OT"],["ETH_IT","IoT"],
+  ["CAN","CAN"],["SBUS","Safety bus"],["ENC","Encoder"],["AUX","Power supply"]];
 const CABLE_LABEL = Object.fromEntries(CABLE_TYPES);
 // Which end decides the cable type: power and network first, then the driving side (outputs) before inputs.
-const CABLE_PRIORITY = ["AUX","ETH_OT","ETH_IT","ETH","SDO","DO","AO","SDI","DI","AI","IOLINK"];
+const CABLE_PRIORITY = ["AUX","SBUS","ETH_OT","ETH_IT","CAN","ENC","ETH","SDO","DO","AO","SDI","DI","AI","IOLINK"];
 function autoTypeFromPorts(tA, tB){
   for (const t of CABLE_PRIORITY){ if (tA===t || tB===t) return t; }
   const known = (t)=> t && PORT_COLORS[t] ? t : null;
@@ -510,7 +534,7 @@ function cableType(conn){
 }
 function defaultCableLabel(conn){
   const t = cableType(conn);
-  const base = CABLE_LABEL[t] || PORT_LABELS[t] || "IO-Link";
+  const base = cableProtocol(conn, t) || CABLE_LABEL[t] || PORT_LABELS[t] || "IO-Link";
   if (isTrunk(conn)) return "2×" + base;
   const na = splitterPortName(conn.a), nb = splitterPortName(conn.b);
   if (na==="4" || na==="2") return "pin " + na;
@@ -518,7 +542,7 @@ function defaultCableLabel(conn){
   return base;
 }
 
-const MULTIPORT_KINDS = new Set(["master","module","network","plc"]);
+const MULTIPORT_KINDS = new Set(["master","module","network","plc","gateway"]);
 
 function sideSeq(n, startSide){
   const seq = []; let side = startSide || "L";
@@ -645,6 +669,34 @@ const NETWORK_PRESETS = [
      {name:"ETH2", type:"ETH_IT", desc:"IoT / OPC UA (IT)", side:"R"}
   ]}
 ];
+
+// Gateways: generic ports (2x Ethernet, CAN, power) + a 4G/WiFi symbol; everything can be renamed.
+function gatewayPorts(){
+  return [
+    {name:"ETH1", type:"ETH_OT", desc:"Ethernet (OT)", side:"L"},
+    {name:"ETH2", type:"ETH_IT", desc:"Ethernet (IT)", side:"R"},
+    {name:"CAN", type:"CAN", desc:"CAN", side:"L"},
+    {name:"PWR", type:"AUX", desc:"Power", side:"R"}
+  ];
+}
+const GATEWAY_SUB = "Gateway · 2x Ethernet · CAN · power · 4G/WiFi";
+const GATEWAY_PRESETS = [
+  {kind:"gateway", part:"CR3171", sub:GATEWAY_SUB, ports: gatewayPorts()},
+  {kind:"gateway", part:"AE2100", sub:GATEWAY_SUB, ports: gatewayPorts()},
+  {kind:"gateway", part:"AE2400", sub:GATEWAY_SUB, ports: gatewayPorts()}
+];
+// IT side: one IT Ethernet port each, a simple drawn icon (text only, no third-party logos)
+const IT_PRESETS = [
+  {icon:"cloud",  part:"Cloud",              sub:"Cloud · moneo cloud / AWS / Azure / custom"},
+  {icon:"server", part:"On-premises server", sub:"Server in the plant / data centre"},
+  {icon:"pc",     part:"IT / PC",            sub:"PC, laptop or SCADA station"},
+  {icon:"mqtt",   part:"MQTT broker",        sub:"MQTT broker"},
+  {icon:"opcua",  part:"OPC UA server",      sub:"OPC UA server"}
+];
+const CLOUD_NAMES = ["moneo cloud", "AWS", "Azure"];
+// CAN bus line: horizontal bus, 2-10 taps on top, a 120 ohm terminator at each end
+const CANBUS_TERM = 39, CANBUS_STEP = 52, CANBUS_MIN = 2, CANBUS_MAX = 10;
+function canBusPorts(n){ return Array.from({length:n}, (_,i)=>({name:"T"+(i+1), type:"CAN", desc:"Tap " + (i+1), pos:"T"})); }
 
 // Inline devices on a supply line: IN left, switched OUT right, control input on top.
 const RELAY_PRESETS = [
@@ -1122,179 +1174,35 @@ async function showUpdatePrompt(m){
 }
 
 /* ---------- Feedback (bug report / feature request) ----------
-   Sent by e-mail through FormSubmit (free, no account). FEEDBACK_TO is the FormSubmit form id (the random
-   string FormSubmit gives after the address was confirmed once). With the helper (desktop shortcut) the
-   helper forwards the form (works from a local file and through the company proxy); without it the browser
-   posts directly. Subject: "[Bug report] <title>" or "[Feature request] <title>". */
-const FEEDBACK_TO = "Thomas.van.damme@ifm.com";   // replace by the FormSubmit random id after activation
-const FEEDBACK_CC = "sam.idrissi@ifm.com";   // also receives every feedback mail (FormSubmit _cc / Outlook CC)
-const FEEDBACK_MAX = 10 * 1024 * 1024;
-function feedbackReady(){ return /^[A-Za-z0-9._@+-]{6,80}$/.test(FEEDBACK_TO) && FEEDBACK_TO.indexOf("__")<0; }
-function fmtSize(n){ return n < 1024*1024 ? Math.max(1, Math.round(n/1024)) + " KB" : (n/1024/1024).toFixed(1) + " MB"; }
-async function helperPcInfo(){
-  if (!helperToken) return null;
-  try{ const j = await helperGet("/ping"); return (j && j.ok) ? j : null; }catch(e){ return null; }
+   The Feedback button opens the user's own mail program (mailto:) with a short template. Nothing is sent
+   by the tool itself and no data goes to an outside service: the user reads the mail, adds screenshots or the
+   schema file if they want, and sends it from their own mailbox. */
+const FEEDBACK_TO = "thomas.van.damme@ifm.com";
+function feedbackMailto(){
+  const subject = "IO-Link Schema Tool " + APP_VERSION + " feedback";
+  const body = [
+    "Type (bug report / feature request): ",
+    "",
+    "What happened / what would you like?",
+    "",
+    "",
+    "For a bug: what did you do, what did you expect, what happened instead?",
+    "",
+    "",
+    "(Screenshots or the schema file (Save, Ctrl+S) can be attached to this mail.)",
+    "",
+    "Tool version: " + APP_VERSION
+  ].join("\r\n");
+  return "mailto:" + FEEDBACK_TO + "?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
 }
-let feedbackDraft = null;     // text + attachments of a feedback that could not be sent (restored on reopen)
-let feedbackSending = false;
-function showFeedback(){
-  if (document.getElementById("fbOverlay")) return;
-  const draft = feedbackDraft; feedbackDraft = null;
-  const ov = h("div",{class:"cl-overlay", id:"fbOverlay"});
-  const box = h("div",{class:"cl-box fb-box"});
-  const close = h("button",{class:"btn small", text:"Close"});
-  box.appendChild(h("div",{class:"cl-head"},[ h("span",{text:"Feedback \u2014 report a bug or ask for something new"}), close ]));
-  const body = h("div",{class:"fb-body"});
-  // type
-  let type = draft ? draft.type : "Bug report";
-  const types = h("div",{class:"fb-types"});
-  const mkType = (val, label)=>{
-    const r = h("input",{type:"radio", name:"fbType"}); r.checked = (val===type);
-    const l = h("label",{class: val===type ? "on" : ""},[ r, document.createTextNode(label) ]);
-    r.onchange = ()=>{ type = val; types.querySelectorAll("label").forEach(x=> x.classList.toggle("on", x===l)); };
-    return l;
-  };
-  types.appendChild(mkType("Bug report", "\uD83D\uDC1E Bug report"));
-  types.appendChild(mkType("Feature request", "\u2728 Feature request (something new)"));
-  body.appendChild(types);
-  const title = h("input",{type:"text", maxlength:"120", placeholder:"Short title, e.g. \u201CCable jumps when I move a frame\u201D"});
-  body.appendChild(h("div",{},[ h("label",{class:"fb-l", text:"Title"}), title ]));
-  const desc = h("textarea",{placeholder:"What happened / what would you like? For a bug: what did you do, what did you expect, what happened instead."});
-  body.appendChild(h("div",{},[ h("label",{class:"fb-l", text:"Description"}), desc ]));
-  const name = h("input",{type:"text", maxlength:"80", placeholder:"Your name (optional, so we can ask you more)"});
-  try{ name.value = localStorage.getItem("iolst-fb-name") || ""; }catch(e){}
-  if (draft){ title.value = draft.title; desc.value = draft.desc; name.value = draft.name; }
-  body.appendChild(h("div",{},[ h("label",{class:"fb-l", text:"Your name"}), name ]));
-  // attachments
-  let files = draft ? draft.files.slice() : [];
-  const fileIn = h("input",{type:"file", multiple:"multiple", style:"display:none"});
-  const addBtn = h("button",{class:"btn small", text:"+ Add attachment"});
-  const shotBtn = h("button",{class:"btn small", text:"+ Add this schema (.json)", title:"Attach the open schema as a project file"});
-  const list = h("div",{class:"fb-files"});
-  const renderFiles = ()=>{
-    list.innerHTML = "";
-    const total = files.reduce((a,f)=> a + f.size, 0);
-    list.appendChild(document.createTextNode(files.length ? files.length + " attachment(s), " + fmtSize(total) + " of max 10 MB" + (total > FEEDBACK_MAX ? " \u2014 too big, remove something" : "") : "No attachments (screenshots can also be pasted with Ctrl+V here)"));
-    if (files.length){
-      const ul = h("ul");
-      files.forEach((f,i)=>{ const rm = h("button",{text:"remove"}); rm.onclick = ()=>{ files.splice(i,1); renderFiles(); }; ul.appendChild(h("li",{},[ document.createTextNode(f.name + " (" + fmtSize(f.size) + ") "), rm ])); });
-      list.appendChild(ul);
-    }
-  };
-  const addFiles = (fl)=>{ for (const f of fl) files.push(f); renderFiles(); };
-  addBtn.onclick = ()=> fileIn.click();
-  fileIn.onchange = ()=>{ addFiles(fileIn.files); fileIn.value = ""; };
-  shotBtn.onclick = ()=>{
-    try{
-      const nm = String(state.title || "schema").replace(/[\\/:*?"<>|]+/g, "_") + ".json";
-      addFiles([ new File([projectPayloadBlob()], nm, {type:"application/json"}) ]);
-    }catch(e){ setStatus("Could not attach the schema: " + (e && e.message || e), "err"); }
-  };
-  box.addEventListener("paste", (e)=>{
-    const items = (e.clipboardData && e.clipboardData.files) ? e.clipboardData.files : [];
-    if (items.length){ e.preventDefault(); e.stopPropagation(); addFiles(Array.from(items).map((f,i)=> new File([f], f.name && f.name!=="image.png" ? f.name : "screenshot-" + (files.length+i+1) + ".png", {type:f.type}))); }
-  }, true);
-  box.addEventListener("dragover", (e)=>{ e.preventDefault(); e.stopPropagation(); }, true);
-  box.addEventListener("drop", (e)=>{ e.preventDefault(); e.stopPropagation(); if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files); }, true);
-  body.appendChild(h("div",{},[ h("label",{class:"fb-l", text:"Attachments"}), h("div",{class:"row", style:"display:flex; gap:6px; flex-wrap:wrap;"},[addBtn, shotBtn]), list, fileIn ]));
-  const meta = h("div",{class:"fb-meta", text:"Added automatically: tool version " + APP_VERSION + ", PC name, open schema title."});
-  body.appendChild(meta);
-  renderFiles();
-  box.appendChild(body);
-  const msg = h("div",{class:"upd-msg", text: feedbackReady() ? "" : "Feedback is not set up in this version yet."});
-  box.appendChild(msg);
-  const send = h("button",{class:"btn primary", text:"Send"});
-  const cancel = h("button",{class:"btn", text:"Cancel"});
-  box.appendChild(h("div",{class:"upd-actions"},[cancel, send]));
-  ov.appendChild(box);
-  const shut = ()=>{ ov.remove(); document.removeEventListener("keydown", onKey, true); };
-  const onKey = (e)=>{ if (e.key==="Escape"){ e.stopPropagation(); shut(); } else e.stopPropagation(); };
-  close.onclick = shut; cancel.onclick = shut;
-  document.addEventListener("keydown", onKey, true);
-  send.onclick = async ()=>{
-    const t = title.value.trim(), d = desc.value.trim();
-    msg.className = "upd-msg err";
-    if (!feedbackReady()){ msg.textContent = "Feedback is not set up in this version yet."; return; }
-    if (!t){ msg.textContent = "Please give a short title."; title.focus(); return; }
-    if (!d){ msg.textContent = "Please describe the bug or the request."; desc.focus(); return; }
-    const total = files.reduce((a,f)=> a + f.size, 0);
-    if (total > FEEDBACK_MAX){ msg.textContent = "Attachments are " + fmtSize(total) + ": max 10 MB together. Remove something."; return; }
-    try{ localStorage.setItem("iolst-fb-name", name.value.trim()); }catch(e){}
-    // Sending happens in the background: the popup closes at once, a message tells how it went.
-    // If it fails, the text and attachments come back when Feedback is opened again.
-    const d0 = {type, title:t, desc:d, name:name.value.trim(), files:files.slice()};
-    shut();
-    sendFeedbackInBackground(d0);
-  };
-  document.body.appendChild(ov);
-  setTimeout(()=> title.focus(), 30);
+function openFeedbackMail(){
+  const a = document.createElement("a");
+  a.href = feedbackMailto();
+  a.rel = "noopener";
+  document.body.appendChild(a); a.click(); a.remove();
+  showToast("\u2709 Your mail program opens with a new mail to " + FEEDBACK_TO + ". Nothing opens? Mail your feedback to that address yourself.", [{label:"OK"}]);
 }
-async function sendFeedbackInBackground(dr){
-  if (feedbackSending){ feedbackDraft = dr; showToast("A feedback is still being sent. Wait a moment and try again.", [{label:"OK"}]); return; }
-  feedbackSending = true;
-  const total = dr.files.reduce((a,f)=> a + f.size, 0);
-  showToast("\u2709 Sending your " + dr.type.toLowerCase() + " in the background" + (dr.files.length ? " (" + fmtSize(total) + ")" : "") + "... You can keep working" + (helperToken ? ", or even close the tool: it is sent anyway." : "."), [{label:"OK"}]);
-  let res = null;
-  try{
-    const pc = await helperPcInfo();
-    const fd = new FormData();
-    fd.append("_subject", "[" + dr.type + "] " + dr.title);
-    fd.append("_template", "table");
-    fd.append("_captcha", "false");
-    if (FEEDBACK_CC) fd.append("_cc", FEEDBACK_CC);
-    fd.append("Type", dr.type);
-    fd.append("Title", dr.title);
-    fd.append("Description", dr.desc);
-    fd.append("Name", dr.name || "-");
-    fd.append("Tool version", APP_VERSION);
-    fd.append("PC", pc && pc.pc ? pc.pc + (pc.user ? " (" + pc.user + ")" : "") : "unknown (tool opened without its shortcut)");
-    fd.append("Open schema", state.title || "-");
-    fd.append("Browser", navigator.userAgent);
-    dr.files.forEach((f,i)=> fd.append("attachment" + (i+1), f, f.name));
-    if (dr.files.length) fd.append("_next", "https://github.com/" + UPDATE_REPO);   // form endpoint (with files) redirects there
-    try{
-      if (pc && pc.feedback){
-        const r = await fetch(HELPER_BASE + "/feedback?t=" + encodeURIComponent(helperToken) + "&files=" + (dr.files.length ? 1 : 0), {method:"POST", body:fd, cache:"no-store"});
-        res = await r.json();
-        // helper 6+: sends in its own background job, we ask for the result now and then
-        const t0 = Date.now();
-        while (res && res.pending && Date.now() - t0 < 490000){
-          await new Promise(r=> setTimeout(r, 2000));
-          try{ res = await helperGet("/feedback-result?id=" + encodeURIComponent(res.id)); }catch(e){ /* helper busy: ask again */ }
-        }
-        if (res && res.pending) res = {ok:false, error:"no answer from the mail service in time (it may still arrive)"};
-      } else if (dr.files.length){
-        // FormSubmit's AJAX endpoint drops attachments: post to the normal form endpoint. The answer is a
-        // cross-origin redirect the browser can't read, so "no network error" counts as sent.
-        await fetch("https://formsubmit.co/" + FEEDBACK_TO, {method:"POST", body:fd, mode:"no-cors"});
-        res = {ok:true};
-      } else {
-        fd.append("_url", "https://github.com/" + UPDATE_REPO);
-        const r = await fetch("https://formsubmit.co/ajax/" + FEEDBACK_TO, {method:"POST", body:fd, headers:{Accept:"application/json"}});
-        const j = await r.json().catch(()=> ({}));
-        res = (r.ok && (j.success===true || j.success==="true")) ? {ok:true} : {ok:false, error: j.message || ("HTTP " + r.status)};
-      }
-    }catch(e){
-      res = {ok:false, error: pc ? "no answer from the helper" : "no connection to the mail service (start the tool with its desktop shortcut and try again)"};
-    }
-  } finally { feedbackSending = false; }
-  if (res && res.ok && res.nofiles){
-    feedbackDraft = null;
-    showToast("\u2714 Your " + dr.type.toLowerCase() + " \u201C" + dr.title + "\u201D was sent, but WITHOUT the attachments (the mail service refused them: " + (res.error || "unknown") + "). Please mail the attachments separately.", [{label:"OK"}]);
-    setStatus("Feedback sent without attachments: " + dr.title, "err");
-  } else if (res && res.ok){
-    showToast("\u2714 Thank you! Your " + dr.type.toLowerCase() + " \u201C" + dr.title + "\u201D was sent" + (res.via==="outlook" ? " with its attachments through your Outlook (see your Sent Items)." : "."), [{label:"OK"}]);
-    setStatus("Feedback sent: " + dr.title, "ok");
-    const tt = document.getElementById("toast"), m = tt.textContent;
-    setTimeout(()=>{ if (tt.textContent===m) tt.style.display = "none"; }, 8000);
-  } else {
-    feedbackDraft = dr;
-    const why = (res && res.error) || "unknown error";
-    setStatus("Feedback not sent: " + why, "err");
-    showToast("\u26A0 Your feedback \u201C" + dr.title + "\u201D could not be sent: " + why + ". Your text and attachments are kept.", [{label:"Try again", primary:true, run: showFeedback}, {label:"Later"}]);
-  }
-}
-document.getElementById("feedbackBtn").onclick = showFeedback;
+document.getElementById("feedbackBtn").onclick = openFeedbackMail;
 
 /* ---------- helper-backed data folder ----------
    The desktop shortcut starts the helper and opens the tool with #helper=<token>.
@@ -1558,6 +1466,11 @@ function rotPt(px, py, cx, cy, deg){
 }
 function compBoxSize(comp){
   if (comp.kind==="splitter") return {w:SPL_W, h:SPL_H, splitter:true};
+  if (comp.kind==="imageframe") return {w: comp.w || 520, h: comp.h || 360, imageframe:true};
+  if (comp.kind==="canbus"){
+    const n = Math.max(1, comp.ports.length);
+    return {w: 2*CANBUS_TERM + n*CANBUS_STEP, h: 52, busY: 26, canbus:true};
+  }
   if (usesCardLayout(comp)){
     const hasImg = !!comp.image;
     const imgH = hasImg ? 108 : 0;
@@ -1596,6 +1509,10 @@ function portLocalPos(comp, port){
     return rotPt(lp.x, lp.y, SPL_W/2, SPL_H/2, comp.rot||0);
   }
   const dim = compBoxSize(comp);
+  if (comp.kind==="canbus"){
+    const i = Math.max(0, comp.ports.indexOf(port || comp.ports[0]));
+    return { x: CANBUS_TERM + CANBUS_STEP/2 + i*CANBUS_STEP, y: 0 };
+  }
   if (usesCardLayout(comp)){
     const side = (port && port.side) || "L";
     const sameSide = comp.ports.filter(p=>(p.side||"L")===side);
@@ -1646,6 +1563,7 @@ function svgEl(tag, attrs){
 
 const $canvas = document.getElementById("canvas");
 const $world = document.getElementById("world");
+const $imgFramesLayer = document.getElementById("imageFramesLayer");
 const $boxesLayer = document.getElementById("boxesLayer");
 const $connLayer = document.getElementById("connectionsLayer");
 const $compLayer = document.getElementById("componentsLayer");
@@ -1716,6 +1634,7 @@ function clientToWorld(clientX, clientY){
 /* ============================== render ============================== */
 
 function renderAll(){
+  $imgFramesLayer.innerHTML = "";
   $boxesLayer.innerHTML = "";
   $connLayer.innerHTML = "";
   $compLayer.innerHTML = "";
@@ -1824,10 +1743,32 @@ function getCSS(varName){
   return getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
 }
 
-function buildKindIcon(kind, x, y, size){
+function buildKindIcon(kind, x, y, size, icon){
   const s = size/20;
   const g = svgEl("g", {transform:"translate("+x+","+y+") scale("+s+")"});
   function add(tag, attrs){ const el = svgEl(tag, attrs); g.appendChild(el); return el; }
+  const W = {fill:"none", stroke:"#fff", "stroke-width":1.8, "stroke-linejoin":"round", "stroke-linecap":"round"};
+  if (kind==="it"){
+    if (icon==="cloud"){
+      add("path", Object.assign({d:"M5,16 C1,16 0,11 4,10 C3,5 9,3 11,7 C13,3 19,5 18,10 C21,10 21,16 17,16 Z"}, W));
+    } else if (icon==="server"){
+      add("rect", Object.assign({x:3, y:1, width:14, height:5, rx:1}, W));
+      add("rect", Object.assign({x:3, y:8, width:14, height:5, rx:1}, W));
+      add("rect", Object.assign({x:3, y:15, width:14, height:5, rx:1}, W));
+      [3.5, 10.5, 17.5].forEach(cy=> add("circle", {cx:14, cy, r:1, fill:"#fff"}));
+    } else if (icon==="mqtt"){
+      add("circle", {cx:10, cy:10, r:3.2, fill:"#fff"});
+      [[10,1],[10,19],[1,10],[19,10]].forEach(([px,py])=>{ add("line", Object.assign({x1:10, y1:10, x2:px, y2:py}, W)); add("circle", {cx:px, cy:py, r:1.8, fill:"#fff"}); });
+    } else if (icon==="opcua"){
+      add("rect", Object.assign({x:0, y:3, width:20, height:14, rx:3}, W));
+      const t = add("text", {x:10, y:12.6, "text-anchor":"middle", "font-size":6.4, "font-weight":800, fill:"#fff"}); t.textContent = "OPC UA";
+    } else {   // IT / PC: monitor on a foot
+      add("rect", Object.assign({x:1, y:2, width:18, height:12, rx:1.5}, W));
+      add("line", Object.assign({x1:10, y1:14, x2:10, y2:18}, W));
+      add("line", Object.assign({x1:5, y1:19, x2:15, y2:19}, W));
+    }
+    return g;
+  }
   if (kind==="power"){
     add("path", {d:"M11,0 L2,12 L9,12 L7,20 L18,7 L10,7 Z", fill:"#fff"});
   } else if (kind==="sensor"){
@@ -1862,6 +1803,8 @@ function renderComponent(comp){
   const isSelected = selection && selection.type==="component" && selection.id===comp.id;
   const fill = KIND_COLORS[comp.kind] || "#888";
   if (comp.kind==="splitter"){ renderSplitter(g, comp, dim, isSelected); $compLayer.appendChild(g); return; }
+  if (comp.kind==="imageframe"){ renderImageFrame(g, comp, dim, isSelected); $imgFramesLayer.appendChild(g); return; }
+  if (comp.kind==="canbus"){ renderCanBus(g, comp, dim, isSelected); $compLayer.appendChild(g); return; }
 
   if (usesCardLayout(comp)){
     const body = svgEl("rect", {width:dim.w, height:dim.h, rx:8, fill:getCSS("--panel"), stroke:isSelected?getCSS("--accent"):getCSS("--border"), "stroke-width":isSelected?2:1.2});
@@ -1892,6 +1835,13 @@ function renderComponent(comp){
       label2.textContent = comp.sub || "";
       g.appendChild(header); g.appendChild(headerMask); g.appendChild(label1); g.appendChild(label2);
       dragExtra = [header];
+    }
+    if (comp.kind==="gateway"){
+      // 4G / WiFi symbol in the top right corner of the header (or of the strip under the photo)
+      const wy = dim.hasImg ? dim.imgH + 15 : 19;
+      const wf = buildWirelessIcon(dim.w - 22, wy);
+      wf.style.pointerEvents = "none";
+      g.appendChild(wf);
     }
 
     comp.ports.forEach((p)=>{
@@ -1933,7 +1883,7 @@ function renderComponent(comp){
       g.appendChild(imgBg); g.appendChild(img);
       photoExtra.push(imgBg, img);
     } else {
-      const icon = buildKindIcon(comp.kind, dim.w/2-11, midY + dim.midArea/2 - 11, 22);
+      const icon = buildKindIcon(comp.kind, dim.w/2-11, midY + dim.midArea/2 - 11, 22, comp.icon);
       if (icon) g.appendChild(icon);
     }
 
@@ -1982,6 +1932,113 @@ function fitComponentLabels(g, comp, dim){
     const s = t.textContent;
     if (s===comp.label || s===sub) fitText(t, dim.w - (usesCardLayout(comp) ? 20 : 14));
   });
+}
+
+// 4G / WiFi symbol (antenna with radio waves), centred on (cx, cy)
+function buildWirelessIcon(cx, cy){
+  const g = svgEl("g", {transform:"translate("+cx+","+cy+")"});
+  const st = {fill:"none", stroke:"#fff", "stroke-width":1.5, "stroke-linecap":"round"};
+  g.appendChild(svgEl("line", Object.assign({x1:0, y1:-2, x2:0, y2:8}, st)));
+  g.appendChild(svgEl("circle", {cx:0, cy:-3, r:1.6, fill:"#fff"}));
+  g.appendChild(svgEl("path", Object.assign({d:"M-4.5,-7 A6,6 0 0,0 -4.5,1 M4.5,-7 A6,6 0 0,1 4.5,1"}, st)));
+  g.appendChild(svgEl("path", Object.assign({d:"M-8,-10 A10.5,10.5 0 0,0 -8,4 M8,-10 A10.5,10.5 0 0,1 8,4"}, st)));
+  const tip = svgEl("title"); tip.textContent = "4G / WiFi"; g.appendChild(tip);
+  return g;
+}
+
+// CAN bus line: horizontal bus, the taps (ports) on top, a 120 ohm terminator at each end.
+function renderCanBus(g, comp, dim, isSelected){
+  const col = PORT_COLORS.CAN, by = dim.busY;
+  const hit = svgEl("rect", {width:dim.w, height:dim.h, rx:6, fill:getCSS("--panel"), "fill-opacity":0.001,
+    stroke: isSelected ? getCSS("--accent") : "none", "stroke-width":1.5, "stroke-dasharray": isSelected ? "4 3" : "", cursor:"move"});
+  g.appendChild(hit);
+  // terminators (resistor boxes) and the bus between them
+  const termW = 16, termH = 9;
+  g.appendChild(svgEl("line", {x1:6+termW, y1:by, x2:dim.w-6-termW, y2:by, stroke:col, "stroke-width":4, "stroke-linecap":"round"}));
+  [6, dim.w-6-termW].forEach(tx=>{
+    g.appendChild(svgEl("rect", {x:tx, y:by-termH/2, width:termW, height:termH, rx:1.5, fill:getCSS("--panel"), stroke:col, "stroke-width":1.6}));
+    const t = svgEl("text", {x:tx+termW/2, y:by+termH/2+10, "text-anchor":"middle", "font-size":8, "font-weight":700, fill:col});
+    t.textContent = "120 Ω";
+    t.style.pointerEvents = "none";
+    g.appendChild(t);
+  });
+  // taps
+  comp.ports.forEach(p=>{
+    const loc = portLocalPos(comp, p);
+    g.appendChild(svgEl("line", {x1:loc.x, y1:loc.y, x2:loc.x, y2:by, stroke:col, "stroke-width":2}));
+    g.appendChild(svgEl("circle", {cx:loc.x, cy:by, r:2.6, fill:col}));
+    const nm = svgEl("text", {x:loc.x+5, y:by-6, "font-size":8, fill:getCSS("--muted")});
+    nm.textContent = p.name; nm.style.pointerEvents = "none";
+    g.appendChild(nm);
+    const circle = svgEl("circle", {cx:loc.x, cy:loc.y, r:6, fill:col, stroke:getCSS("--panel"), "stroke-width":1.5, cursor:"crosshair"});
+    circle.addEventListener("pointerdown", (e)=>{ e.stopPropagation(); if (e.button===0) handlePortClick(comp.id, p.id); });
+    circle.addEventListener("pointerup", (e)=>{ e.stopPropagation(); handlePortRelease(comp.id, p.id); });
+    g.appendChild(circle);
+  });
+  const lbl = svgEl("text", {x:dim.w/2, y:dim.h-3, "text-anchor":"middle", "font-size":10, "font-weight":700, fill:getCSS("--text")});
+  lbl.textContent = comp.label || "CAN bus line";
+  lbl.style.pointerEvents = "none";
+  g.appendChild(lbl);
+  hit.addEventListener("pointerdown", (e)=>startDragComponent(e, comp));
+  hit.addEventListener("click", (e)=>{ e.stopPropagation(); selectItem("component", comp.id); });
+  hit.addEventListener("dblclick", (e)=>{ e.stopPropagation(); editInline(lbl, comp.label||"", v=>{ comp.label = v || "CAN bus line"; renderAll(); scheduleSave(); }); });
+}
+
+// Image frame: a photo as background (always behind everything), with its own opacity. Locked = it can't be
+// moved or selected on the drawing (clicks go through to the drawing); the small lock badge selects it again.
+function renderImageFrame(g, comp, dim, isSelected){
+  const locked = !!comp.locked;
+  const op = (typeof comp.opacity==="number") ? clamp(comp.opacity, 0.05, 1) : 0.4;
+  const src = imageSrc(comp);
+  if (src){
+    const img = svgEl("image", {width:dim.w, height:dim.h, preserveAspectRatio:"xMidYMid meet", opacity:op});
+    img.setAttribute("href", src);
+    img.setAttributeNS("http://www.w3.org/1999/xlink", "href", src);
+    img.style.pointerEvents = "none";
+    g.appendChild(img);
+  } else {
+    const ph = svgEl("rect", {class:"no-export", width:dim.w, height:dim.h, rx:6, fill:getCSS("--panel2"), "fill-opacity":0.35,
+      stroke:getCSS("--muted"), "stroke-width":1.2, "stroke-dasharray":"6 4"});
+    ph.style.pointerEvents = "none";
+    g.appendChild(ph);
+    const t = svgEl("text", {class:"no-export", x:dim.w/2, y:dim.h/2, "text-anchor":"middle", "font-size":12, fill:getCSS("--muted")});
+    t.textContent = "Image frame: select it, then + Add photo (or paste / drop a picture)";
+    t.style.pointerEvents = "none";
+    g.appendChild(t);
+  }
+  if (!locked){
+    const hit = svgEl("rect", {class:"no-export", width:dim.w, height:dim.h, fill:"#000", "fill-opacity":0,
+      stroke: isSelected ? getCSS("--accent") : "none", "stroke-width":2, cursor:"move"});
+    hit.addEventListener("pointerdown", (e)=>startDragComponent(e, comp));
+    hit.addEventListener("click", (e)=>{ e.stopPropagation(); selectItem("component", comp.id); });
+    g.appendChild(hit);
+    const handle = svgEl("rect", {class:"no-export", x:dim.w-10, y:dim.h-10, width:14, height:14, rx:2,
+      fill:getCSS("--muted"), "fill-opacity":0.6, cursor:"nwse-resize"});
+    const tip = svgEl("title"); tip.textContent = "Drag = resize (Shift = free, no snap to the photo's shape)"; handle.appendChild(tip);
+    handle.addEventListener("pointerdown", (e)=>startResizeImageFrame(e, comp));
+    g.appendChild(handle);
+  } else if (isSelected){
+    g.appendChild(svgEl("rect", {class:"no-export", width:dim.w, height:dim.h, fill:"none", stroke:getCSS("--accent"), "stroke-width":2, "stroke-dasharray":"6 4"}));
+  }
+  // lock badge (top left): click = select the frame (also when it is locked)
+  const badge = svgEl("g", {class:"no-export", transform:"translate(6,6)", cursor:"pointer"});
+  badge.appendChild(svgEl("rect", {width:22, height:20, rx:4, fill:getCSS("--panel"), stroke:getCSS("--border"), "stroke-width":1}));
+  const bt = svgEl("text", {x:11, y:14.5, "text-anchor":"middle", "font-size":12});
+  bt.textContent = locked ? "🔒" : "🔓";
+  badge.appendChild(bt);
+  const btip = svgEl("title"); btip.textContent = locked ? "Locked image frame: click to select it (unlock in the panel)" : "Image frame: click to select"; badge.appendChild(btip);
+  badge.addEventListener("pointerdown", (e)=>{ e.stopPropagation(); });
+  badge.addEventListener("click", (e)=>{ e.stopPropagation(); selectItem("component", comp.id); });
+  g.appendChild(badge);
+}
+function startResizeImageFrame(e, comp){
+  if (e.button!==0) return;
+  e.stopPropagation();
+  selectItem("component", comp.id);
+  const w = clientToWorld(e.clientX, e.clientY);
+  const dm = compBoxSize(comp);
+  dragState = { kind:"imgresize", comp, startW:dm.w, startH:dm.h, ratio: dm.h ? dm.w/dm.h : 1, startWX:w.x, startWY:w.y, pointerId:e.pointerId };
+  $canvas.setPointerCapture(e.pointerId);
 }
 
 function renderSplitter(g, comp, dim, isSelected){
@@ -2100,6 +2157,7 @@ function renderConnection(conn){
     stroke: isSelected?getCSS("--accent"):color, "stroke-width":isSelected?baseWidth+1:baseWidth,
     "stroke-linejoin":"round", cursor:"pointer"
   });
+  if (DASHED_CABLES[ctype]) line.setAttribute("stroke-dasharray", DASHED_CABLES[ctype]);
   line.addEventListener("click", (e)=>{ e.stopPropagation(); selectItem("connection", conn.id); });
   line.addEventListener("dblclick", (e)=>{ e.stopPropagation(); addConnPointAt(conn, e); });
   $connLayer.appendChild(line);
@@ -2458,6 +2516,7 @@ function startDragBox(e, box){
   const inBox = (x,y)=> x>=box.x && x<=box.x+box.w && y>=box.y && y<=box.y+box.h;
   // components: membership by their centre point
   const members = state.components.filter(c=>{
+    if (c.kind==="imageframe" && c.locked) return false;   // a locked background stays where it is
     const dm = compBoxSize(c);
     return inBox(c.x+dm.w/2, c.y+dm.h/2);
   }).map(c=>({comp:c, startX:c.x, startY:c.y}));
@@ -2612,7 +2671,8 @@ function finishMarquee(){
   const R = {x:Math.min(m.x0,m.x1), y:Math.min(m.y0,m.y1)}; R.w = Math.abs(m.x1-m.x0); R.h = Math.abs(m.y1-m.y0);
   const touches = (r)=> r.x < R.x+R.w && r.x+r.w > R.x && r.y < R.y+R.h && r.y+r.h > R.y;   // also partly covered
   const inside = (r)=> r.x >= R.x && r.y >= R.y && r.x+r.w <= R.x+R.w && r.y+r.h <= R.y+R.h;
-  const comps = state.components.filter(c=> touches(itemRect("comp", c)));
+  // an image frame (background) only when it is completely inside and not locked
+  const comps = state.components.filter(c=> c.kind==="imageframe" ? (!c.locked && inside(itemRect("comp", c))) : touches(itemRect("comp", c)));
   const texts = state.texts.filter(t=> touches(itemRect("text", t)));
   const boxes = state.boxes.filter(b=> inside(itemRect("box", b)));   // a frame only when it is completely inside
   const n = comps.length + texts.length + boxes.length;
@@ -2711,6 +2771,17 @@ $canvas.addEventListener("pointermove", (e)=>{
       dragState.box.w = clamp(dragState.startW + dx, 70, 4000);
       dragState.box.h = clamp(dragState.startH + dy, 50, 4000);
       liveMoveBox(dragState.box);
+    } else if (dragState.kind==="imgresize"){
+      // keeps the shape of the frame; Shift = free width and height
+      const c = dragState.comp;
+      let nw = clamp(dragState.startW + dx, 60, 8000), nh;
+      if (e.shiftKey) nh = clamp(dragState.startH + dy, 40, 8000);
+      else nh = clamp(nw / (dragState.ratio || 1), 40, 8000);
+      if (gridSnap && !e.shiftKey){ nw = Math.max(GRID*4, snapG(nw)); nh = Math.max(GRID*3, Math.round(nw / (dragState.ratio || 1))); }
+      c.w = Math.round(nw); c.h = Math.round(nh);
+      const old = document.getElementById("comp-"+c.id);
+      if (old) old.remove();
+      renderComponent(c);
     } else if (dragState.kind==="connpt"){
       dragState.pt.x = Math.round(dragState.startX + dx);
       dragState.pt.y = Math.round(dragState.startY + dy);
@@ -2830,6 +2901,7 @@ function finalizeConnection(a, b){
     // a moved cable end: keep the cable's place, id, type and own label
     conn.id = re.conn.id;
     if (re.conn.type) conn.type = re.conn.type;
+    if (re.conn.protocol) conn.protocol = re.conn.protocol;
     state.connections.splice(Math.min(re.index, state.connections.length), 0, conn);
   } else state.connections.push(conn);
   conn.label = (isTextEnd(a) || isTextEnd(b)) ? "" : defaultCableLabel(conn);
@@ -3075,6 +3147,7 @@ function splitConnection(conn){
   const trunk = { id:uidGen(), a:{compId:src.compId, portId:src.portId}, b:{compId:spl.id, portId:spl.ports[0].id},
                   label:"", points: pts.slice(1, bi+1) };
   if (conn.type) trunk.type = conn.type;
+  if (conn.protocol) trunk.protocol = conn.protocol;
   const branch = { id:uidGen(), a:{compId:spl.id, portId:spl.ports[1].id}, b:{compId:tgt.compId, portId:tgt.portId},
                    label:"", points: pts.slice(bi+1, pts.length-1) };
   state.connections.push(trunk, branch);
@@ -3388,11 +3461,90 @@ function inspHead(kindLabel){
 }
 
 function findPresetByPart(part){
-  const all = MASTER_PRESETS.concat(MODULE_PRESETS, NETWORK_PRESETS, VALVE_PRESETS, RELAY_PRESETS);
+  const all = MASTER_PRESETS.concat(MODULE_PRESETS, NETWORK_PRESETS, GATEWAY_PRESETS, VALVE_PRESETS, RELAY_PRESETS);
   return all.find(p => p.part === part && Array.isArray(p.ports)) || null;
 }
 
+function buildImageFrameInspector(comp){
+  $inspector.appendChild(inspHead(KIND_LABELS.imageframe));
+  const labelField = h("div",{class:"field"},[ h("label",{class:"sb-label", text:"Name"}) ]);
+  const labelInput = h("input",{type:"text", value:comp.label||""});
+  labelInput.oninput = ()=>{ comp.label = labelInput.value; };
+  labelInput.onblur = ()=> scheduleSave();
+  labelField.appendChild(labelInput);
+  $inspector.appendChild(labelField);
+
+  $inspector.appendChild(h("div",{class:"sb-label", text:"Photo (background)"}));
+  const fileInput = document.createElement("input");
+  fileInput.type = "file"; fileInput.accept = "image/*"; fileInput.style.display = "none";
+  fileInput.onchange = (e)=>{ const f = e.target.files && e.target.files[0]; if (f) applyPhotoBlob(comp, f, "the file"); };
+  const upl = h("button",{class:"btn small block", text: comp.image ? "Change photo" : "+ Add photo"});
+  upl.title = "A floor plan, machine photo or layout drawing. Also: paste (Ctrl+V) or drop a picture while the frame is selected.";
+  upl.style.marginBottom = "6px";
+  upl.onclick = ()=> fileInput.click();
+  $inspector.appendChild(upl);
+  $inspector.appendChild(fileInput);
+  if (comp.image){
+    const rm = h("button",{class:"btn small block", text:"Remove photo"});
+    rm.style.marginBottom = "6px";
+    rm.onclick = ()=>{ delete comp.image; delete comp.imageUrl; renderAll(); scheduleSave(); };
+    $inspector.appendChild(rm);
+  }
+
+  const opField = h("div",{class:"field"},[ h("label",{class:"sb-label", text:"Opacity"}) ]);
+  const opRow = h("div",{class:"row", style:"align-items:center; gap:8px;"});
+  const pct = Math.round(((typeof comp.opacity==="number") ? comp.opacity : 0.4) * 100);
+  const slider = h("input",{type:"range", min:"5", max:"100", step:"5", value:String(pct)});
+  slider.style.flex = "1";
+  const val = h("span",{class:"status-line", text: pct + "%"});
+  val.style.margin = "0"; val.style.minWidth = "38px";
+  slider.oninput = ()=>{
+    comp.opacity = parseInt(slider.value, 10) / 100;
+    val.textContent = slider.value + "%";
+    const g = document.getElementById("comp-"+comp.id);
+    const im = g && g.querySelector("image");
+    if (im) im.setAttribute("opacity", comp.opacity);
+  };
+  slider.onchange = ()=> scheduleSave();
+  opRow.appendChild(slider); opRow.appendChild(val);
+  opField.appendChild(opRow);
+  $inspector.appendChild(opField);
+
+  const lockBtn = h("button",{class:"btn block", text: comp.locked ? "🔒 Locked — click to unlock" : "🔓 Lock (can't be moved or selected on the drawing)"});
+  lockBtn.style.marginBottom = "6px";
+  lockBtn.onclick = ()=>{ comp.locked = !comp.locked; renderAll(); scheduleSave(); };
+  $inspector.appendChild(lockBtn);
+  $inspector.appendChild(h("div",{class:"status-line", text:"Always behind everything. Size " + Math.round(compBoxSize(comp).w) + " × " + Math.round(compBoxSize(comp).h) + ": drag the corner (Shift = free). " + (comp.locked ? "Locked: click the 🔒 badge to select it again." : "")}));
+
+  $inspector.appendChild(h("div",{class:"insp-divider"}));
+  const dupBtn = h("button",{class:"btn block", text:"⧉ Duplicate (Ctrl+D)"});
+  dupBtn.style.marginBottom = "6px";
+  dupBtn.onclick = ()=> duplicateComponent(comp);
+  $inspector.appendChild(dupBtn);
+  const delBtn = h("button",{class:"btn block danger", text:"Delete image frame"});
+  delBtn.onclick = ()=> deleteSelection();
+  $inspector.appendChild(delBtn);
+}
+
+// CAN bus line: 2-10 taps. Removing a tap also removes the cable on it.
+function setCanBusTaps(comp, n){
+  n = clamp(n, CANBUS_MIN, CANBUS_MAX);
+  while (comp.ports.length < n){
+    const i = comp.ports.length + 1;
+    comp.ports.push({id:uidGen(), name:"T"+i, type:"CAN", desc:"Tap " + i, pos:"T"});
+  }
+  if (comp.ports.length > n){
+    const gone = new Set(comp.ports.slice(n).map(p=> p.id));
+    const before = state.connections.length;
+    state.connections = state.connections.filter(c=> !((c.a.compId===comp.id && gone.has(c.a.portId)) || (c.b.compId===comp.id && gone.has(c.b.portId))));
+    comp.ports = comp.ports.slice(0, n);
+    if (state.connections.length < before) setStatus("Removed " + (before - state.connections.length) + " cable(s) from the taps that were taken away (Ctrl+Z = undo).", "ok");
+  }
+  renderAll(); scheduleSave();
+}
+
 function buildComponentInspector(comp){
+  if (comp.kind==="imageframe"){ buildImageFrameInspector(comp); return; }
   $inspector.appendChild(inspHead(KIND_LABELS[comp.kind]));
 
   const labelField = h("div",{class:"field"},[ h("label",{class:"sb-label", text:"Label"}) ]);
@@ -3401,6 +3553,45 @@ function buildComponentInspector(comp){
   labelInput.onblur = ()=> scheduleSave();
   labelField.appendChild(labelInput);
   $inspector.appendChild(labelField);
+
+  if (comp.kind==="it" && comp.icon==="cloud"){
+    // cloud name: text only (no third-party logos)
+    const row = h("div",{class:"row", style:"flex-wrap:wrap; gap:5px; margin-bottom:8px;"});
+    CLOUD_NAMES.concat(["Custom..."]).forEach(nm=>{
+      const b = h("button",{class:"btn small", text:nm});
+      if (comp.label===nm){ b.style.borderColor = getCSS("--accent"); b.style.boxShadow = "inset 0 0 0 1px "+getCSS("--accent"); }
+      b.onclick = ()=>{
+        if (nm==="Custom..."){ labelInput.focus(); labelInput.select(); return; }
+        comp.label = nm; renderAll(); scheduleSave();
+      };
+      row.appendChild(b);
+    });
+    $inspector.appendChild(row);
+  }
+
+  if (comp.kind==="canbus"){
+    $inspector.appendChild(h("div",{class:"insp-divider"}));
+    $inspector.appendChild(h("div",{class:"sb-label", text:"Taps (" + CANBUS_MIN + "–" + CANBUS_MAX + ")"}));
+    const tr = h("div",{class:"row", style:"align-items:center; gap:8px; margin-bottom:8px;"});
+    const minus = h("button",{class:"btn small", text:"−"});
+    const plus = h("button",{class:"btn small", text:"+"});
+    const cnt = h("span",{text: comp.ports.length + " taps"});
+    minus.disabled = comp.ports.length <= CANBUS_MIN;
+    plus.disabled = comp.ports.length >= CANBUS_MAX;
+    minus.onclick = ()=> setCanBusTaps(comp, comp.ports.length - 1);
+    plus.onclick = ()=> setCanBusTaps(comp, comp.ports.length + 1);
+    tr.appendChild(minus); tr.appendChild(cnt); tr.appendChild(plus);
+    $inspector.appendChild(tr);
+    comp.ports.forEach(p=>{
+      const row = h("div",{class:"port-row"});
+      const nameInp = h("input",{type:"text", value:p.name});
+      nameInp.oninput = ()=>{ p.name = nameInp.value; liveRenameComponent(comp); };
+      nameInp.onblur = ()=> scheduleSave();
+      row.appendChild(nameInp);
+      $inspector.appendChild(row);
+    });
+    $inspector.appendChild(h("div",{class:"status-line", text:"A 120 Ω terminator sits at each end of the bus. Removing a tap also removes its cable."}));
+  }
 
   if (comp.kind==="splitter"){
     $inspector.appendChild(h("div",{class:"status-line", text:"The trunk carries pin 4 + pin 2. Outputs 4 and 2 each go to a sensor/actuator. The signal type follows the trunk cable."}));
@@ -3412,7 +3603,7 @@ function buildComponentInspector(comp){
     rotRow.appendChild(rl); rotRow.appendChild(rr); rotRow.appendChild(rv);
     $inspector.appendChild(rotRow);
   }
-  if (comp.kind!=="splitter"){
+  if (comp.kind!=="splitter" && comp.kind!=="canbus"){
     const subField = h("div",{class:"field"},[ h("label",{class:"sb-label", text:"Description"}) ]);
     const subInput = h("input",{type:"text", value:comp.sub||""});
     subInput.oninput = ()=>{ comp.sub = subInput.value; liveRenameComponent(comp); };
@@ -3440,7 +3631,7 @@ function buildComponentInspector(comp){
       nameInp.oninput = ()=>{ p.name=nameInp.value; liveRenameComponent(comp); };
       nameInp.onblur = ()=> scheduleSave();
       const sel = document.createElement("select");
-      ["IOLINK","DI","DO","AI","AO","AUX","ETH_OT","ETH_IT","SDI","SDO"].forEach(t=>{
+      PORT_TYPE_LIST.forEach(t=>{
         const o = document.createElement("option"); o.value=t; o.textContent=PORT_LABELS[t];
         if (p.type===t) o.selected = true;
         sel.appendChild(o);
@@ -3494,7 +3685,7 @@ function buildComponentInspector(comp){
     }
   }
 
-  if (comp.kind!=="splitter"){
+  if (comp.kind!=="splitter" && comp.kind!=="canbus"){
   $inspector.appendChild(h("div",{class:"insp-divider"}));
   $inspector.appendChild(h("div",{class:"sb-label", text:"Photo"}));
   const photoRow = h("div",{class:"row", style:"margin-bottom:8px;"});
@@ -3541,7 +3732,7 @@ function buildComponentInspector(comp){
   dupBtn.style.marginBottom = "6px";
   dupBtn.onclick = ()=> duplicateComponent(comp);
   $inspector.appendChild(dupBtn);
-  if (comp.kind!=="splitter"){
+  if (comp.kind!=="splitter" && comp.kind!=="canbus"){
     const inLib = !!findLibEntry(comp.kind, comp.label||comp.part);
     const libBtn = h("button",{class:"btn block", text: inLib ? "★ Update in My parts" : "☆ Save to My parts"});
     libBtn.title = "Remember this component (name, ports, photo) in the parts list on this PC for future schemas";
@@ -3616,10 +3807,27 @@ function buildConnectionInspector(conn){
     b.appendChild(dot); b.appendChild(document.createTextNode(lbl));
     if (t===current){ b.style.borderColor = getCSS("--accent"); b.style.boxShadow = "inset 0 0 0 1px "+getCSS("--accent"); }
     b.title = conn.type===t ? "Chosen manually" : (t===current ? "Determined automatically" : "");
-    b.onclick = ()=>{ conn.type = t; conn.label = isTrunk(conn) ? "2×"+lbl : lbl; renderAll(); scheduleSave(); };
+    b.onclick = ()=>{ conn.type = t; if (!(CABLE_PROTOCOLS[t] || []).includes(conn.protocol)) delete conn.protocol; const nm = cableProtocol(conn, t) || lbl; conn.label = isTrunk(conn) ? "2×"+nm : nm; renderAll(); scheduleSave(); };
     quick.appendChild(b);
   });
   $inspector.appendChild(quick);
+  // protocol (Ethernet OT, CAN, safety bus, encoder): the protocol name becomes the cable label
+  const protos = CABLE_PROTOCOLS[current];
+  if (protos){
+    const pf = h("div",{class:"field"},[ h("label",{class:"sb-label", text:"Protocol (shown as the cable label)"}) ]);
+    const psel = document.createElement("select");
+    psel.style.cssText = "width:100%; padding:6px 8px; background:var(--input-bg); border:1px solid var(--border); color:var(--text); border-radius:6px;";
+    const curP = cableProtocol(conn, current);
+    protos.forEach(p=>{ const o = document.createElement("option"); o.value = p; o.textContent = p; if (p===curP) o.selected = true; psel.appendChild(o); });
+    psel.onchange = ()=>{
+      const wasDefault = !conn.label || conn.label===defaultCableLabel(conn);
+      conn.protocol = psel.value;
+      if (wasDefault || protos.some(p=> conn.label===p || conn.label==="2×"+p)) conn.label = defaultCableLabel(conn);
+      renderAll(); scheduleSave();
+    };
+    pf.appendChild(psel);
+    $inspector.appendChild(pf);
+  }
   const autoBtn = h("button",{class:"btn small block", text: conn.type ? "↺ Automatic (from ports)" : "Automatic from ports (active)"});
   autoBtn.disabled = !conn.type;
   autoBtn.style.marginBottom = "8px";
@@ -3702,11 +3910,12 @@ function nextSpawn(){
   return { x: snapG(w.x + cascade), y: snapG(w.y + cascade) };
 }
 
-function addMultiport(kind, part, sub, portsDef, image){
+function addMultiport(kind, part, sub, portsDef, image, extra){
   const sp = nextSpawn();
   const ports = portsDef.map(p=>({id:uidGen(), name:p.name, type:p.type, desc:p.desc||"", side:p.side||"L", pos:p.pos}));
   const comp = { id:uidGen(), kind, part, label:part, sub:sub||"", x:sp.x, y:sp.y, ports };
   if (image) comp.image = toImageRef(image);
+  if (extra) Object.assign(comp, extra);
   state.components.push(comp);
   selectItem("component", comp.id);
   scheduleSave();
@@ -3719,6 +3928,32 @@ function addSinglePort(kind, label){
   state.components.push(comp);
   selectItem("component", comp.id);
   scheduleSave();
+}
+
+// IT / cloud symbol: one IT Ethernet port on top, the icon tells what it is
+function addItComponent(preset){
+  addMultiport("it", preset.part, preset.sub, [{name:"ETH", type:"ETH_IT", desc:"Ethernet (IT)", pos:"T"}], null, {icon: preset.icon});
+}
+
+function addCanBus(){
+  if (placing) cancelPlacement();
+  const sp = lastPointerWorld || nextSpawn();
+  const ports = canBusPorts(4).map(p=> Object.assign({id:uidGen()}, p));
+  const c = { id:uidGen(), kind:"canbus", part:"CAN bus line", label:"CAN bus line", sub:"", x:snapG(sp.x), y:snapG(sp.y), ports };
+  state.components.push(c);
+  const dm = compBoxSize(c);
+  enterPlacement({components:[c], connections:[], boxes:[], texts:[]},
+                 {x:c.x, y:c.y}, {x:dm.w/2, y:dm.busY}, false, {type:"component", id:c.id}, null);
+}
+
+function addImageFrame(){
+  if (placing) cancelPlacement();
+  const sp = lastPointerWorld || nextSpawn();
+  const c = { id:uidGen(), kind:"imageframe", part:"Image frame", label:"Image frame", sub:"", x:snapG(sp.x), y:snapG(sp.y),
+              w:520, h:364, opacity:0.4, locked:false, ports:[] };
+  state.components.push(c);
+  enterPlacement({components:[c], connections:[], boxes:[], texts:[]},
+                 {x:c.x, y:c.y}, {x:20, y:20}, false, {type:"component", id:c.id}, null);
 }
 
 function addBox(){
@@ -3808,7 +4043,7 @@ function overlapsExisting(bb){
   if (!placing || !bb) return false;
   const others = [];
   state.boxes.forEach(b=>{ if (!placing.objs.has(b)) others.push({x:b.x, y:b.y, w:b.w, h:b.h}); });
-  state.components.forEach(c=>{ if (!placing.objs.has(c)){ const dm = compBoxSize(c); others.push({x:c.x, y:c.y, w:dm.w, h:dm.h}); } });
+  state.components.forEach(c=>{ if (!placing.objs.has(c) && c.kind!=="imageframe"){ const dm = compBoxSize(c); others.push({x:c.x, y:c.y, w:dm.w, h:dm.h}); } });
   return others.some(o=> rectsOverlap(bb, o));
 }
 
@@ -3873,7 +4108,7 @@ function abortPlacement(){
 // Everything that belongs to a frame: components by centre, cables between two members, texts, nested frames.
 function collectBoxContents(box){
   const inBox = (x,y)=> x>=box.x && x<=box.x+box.w && y>=box.y && y<=box.y+box.h;
-  const comps = state.components.filter(c=>{ const dm = compBoxSize(c); return inBox(c.x+dm.w/2, c.y+dm.h/2); });
+  const comps = state.components.filter(c=>{ if (c.kind==="imageframe" && c.locked) return false; const dm = compBoxSize(c); return inBox(c.x+dm.w/2, c.y+dm.h/2); });
   const texts = state.texts.filter(t=> inBox(t.x, t.y));
   const ids = new Set(comps.map(c=>c.id).concat(texts.map(t=>t.id)));
   const conns = state.connections.filter(cn=> ids.has(cn.a.compId) && ids.has(cn.b.compId));
@@ -4073,33 +4308,40 @@ async function getPhotoFromIfm(comp){
   while (res && res.pending){
     await new Promise(r=> setTimeout(r, 1000));
     const secs = Math.round((Date.now()-t0)/1000);
-    setStatus("Looking up " + code + " on ifm.com... (" + secs + " s" + (secs>8 ? ", ifm.com is slow or refusing: trying via Edge" : "") + ")", "ok");
+    setStatus("Looking up " + code + " on ifm.com... (" + secs + " s)", "ok");
     try{ res = await helperGet("/ifm-result?id=" + encodeURIComponent(res.id)); }
     catch(e){ res = {ok:false, error:"lost contact with the helper"}; }
     if (Date.now()-t0 > 160000){ res = {ok:false, error:"no answer after 2.5 minutes"}; break; }
   }
   if (!res || !res.ok){
     const why = res && res.error || "unknown error";
+    const refused = !!(res && res.refused);
     if (why==="not found") setStatus("Not found: ifm.com has no photo for " + code + ". Add the photo manually with + Add photo.", "err");
+    else if (refused) setStatus("ifm.com refused the automatic look-up for " + code + " (website protection). Open the product page and drag the photo in.", "err");
     else setStatus("Error while looking up " + code + ": " + String(why).slice(0, 140) + ".", "err");
     // fallback that always works: open the ifm page in a window, the user drags the photo onto the tool (saved in IMG too)
     const page = "https://www.ifm.com/be/nl/product/" + encodeURIComponent(code);
-    showToast((why==="not found" ? "ifm.com has no photo for " + code + "." : "The helper could not reach ifm.com for " + code + ".") +
-      " Open the ifm page and drag the product photo onto this window (or right-click it → Copy image, then Ctrl+V here).",
-      [ {label:"Open ifm page", primary:true, run: ()=>{ photoTargetId = comp.id; const w = window.open(page, "ifmPhoto", "width=1100,height=850"); if (!w) setStatus("The ifm window was blocked: open " + page + " yourself.", "err"); else setStatus("Drag the product photo from the ifm window onto this window.", "ok"); }},
+    showToast((why==="not found" ? "ifm.com has no photo for " + code + "."
+              : refused ? "ifm.com does not allow the automatic photo look-up for " + code + " right now."
+              : "The helper could not reach ifm.com for " + code + ".") +
+      " Open the product page and drag the product photo onto this window (or right-click it → Copy image, then Ctrl+V here).",
+      [ {label:"Open product page", primary:true, run: ()=>{ photoTargetId = comp.id; const w = window.open(page, "ifmPhoto", "width=1100,height=850"); if (!w) setStatus("The ifm window was blocked: open " + page + " yourself.", "err"); else setStatus("Drag the product photo from the ifm window onto this window.", "ok"); }},
         {label:"Close"} ]);
     return;
   }
   await applyPhotoUrl(comp, res.url);
 }
 function photoTargetComp(){
-  if (selection && selection.type==="component"){ const c = findComponent(selection.id); if (c && c.kind!=="splitter") return c; }
+  if (selection && selection.type==="component"){ const c = findComponent(selection.id); if (c && c.kind!=="splitter" && c.kind!=="canbus") return c; }
   if (photoTargetId){ const c = findComponent(photoTargetId); if (c) return c; }
   return null;
 }
 const DIR_IMG = "IMG";
 const IMG_EXT = {"image/png":"png", "image/jpeg":"jpg", "image/webp":"webp", "image/avif":"avif", "image/gif":"gif", "image/bmp":"bmp"};
-function imgBaseName(comp){ return ifmArticleCode(comp) || safeFileName(comp.label||comp.part||"photo"); }
+function imgBaseName(comp){
+  if (comp.kind==="imageframe") return safeFileName("Image frame " + (comp.label && comp.label!=="Image frame" ? comp.label + " " : "") + comp.id);
+  return ifmArticleCode(comp) || safeFileName(comp.label||comp.part||"photo");
+}
 // Look for IMG/<code>.png|jpg|... in the project folder (photos downloaded before, or put there by hand).
 async function findImgInFolder(code){
   if (!projDir || !code) return null;
@@ -4128,12 +4370,13 @@ async function saveImgToFolder(comp, blob){
     return name;
   }catch(e){ return null; }
 }
-function blobToPhotoDataURL(blob){
+function blobToPhotoDataURL(blob, maxDimArg, info){
   return new Promise((res, rej)=>{
     const url = URL.createObjectURL(blob);
     const img = new Image();
     img.onload = ()=>{
-      const maxDim = 300;
+      const maxDim = maxDimArg || 300;
+      if (info){ info.w = img.width; info.h = img.height; }
       let w = img.width, hh = img.height;
       const scale = Math.min(1, maxDim / Math.max(w,hh));
       w = Math.max(1, Math.round(w*scale)); hh = Math.max(1, Math.round(hh*scale));
@@ -4153,9 +4396,15 @@ function blobToPhotoDataURL(blob){
 async function applyPhotoBlob(comp, blob, source, okMsg, srcUrl){
   if (!blob || !/^image\//.test(blob.type||"")){ setStatus("Not found: " + source + " is not an image. Add the photo manually with + Add photo.", "err"); return false; }
   let dataUrl;
-  try{ dataUrl = await blobToPhotoDataURL(blob); }
+  const isFrame = comp.kind==="imageframe", info = {};
+  // an image frame is a large background: keep it sharp (max 1600 px); the original file goes into IMG
+  try{ dataUrl = await blobToPhotoDataURL(blob, isFrame ? 1600 : 300, info); }
   catch(e){ if (!srcUrl) setStatus("Error: could not read " + source + " as a picture.", "err"); return false; }
   comp.image = dataUrl;
+  if (isFrame && info.w && info.h){   // the frame takes the shape of the photo (same width)
+    const w = comp.w || 520;
+    comp.h = Math.max(40, Math.round(w * info.h / info.w));
+  }
   if (srcUrl) comp.imageUrl = srcUrl;
   photoTargetId = null;
   renderAll(); scheduleSave();
@@ -4353,6 +4602,7 @@ const LIB_KEY = "ioLinkSchemaLibrary";   // old location (localStorage), migrate
 let LIB = [];          // My parts in memory, newest first
 let partsDB = null;    // IndexedDB handle, or null -> localStorage fallback
 const LIB_TAB = {master:"palMasters", module:"palModules", network:"palNetwork", plc:"palNetwork",
+  gateway:"palGateways", it:"palGateways",
   sensor:"palSensors", actuator:"palActuators", safety:"palSafety",
   power:"palPower", fuse:"palPower", relay:"palPower", safetyrelay:"palPower"};
 function lsLibrary(){
@@ -4421,6 +4671,7 @@ function sanitizePart(e, libName){
   const out = { kind, part, sub: String(e.sub||""), ports, image,
     lib: (typeof e.lib==="string" && e.lib) ? e.lib : (libName||""), savedAt: Number(e.savedAt)||Date.now() };
   if (e.article) out.article = String(e.article);
+  if (typeof e.icon==="string" && /^[a-z]{2,12}$/.test(e.icon)) out.icon = e.icon;
   return out;
 }
 // Add or overwrite (same kind + name) a batch of parts in one go.
@@ -4456,7 +4707,7 @@ function saveCompToLibrary(comp){
   if (!comp || comp.kind==="splitter") return false;
   const prev = findLibEntry(comp.kind, comp.label||comp.part);
   const entry = sanitizePart({ kind:comp.kind, part:(comp.label||comp.part||"").trim() || comp.part, sub:comp.sub||"",
-    ports: comp.ports, image: comp.image || null, lib: prev ? prev.lib : "", article: prev && prev.article, savedAt: Date.now() });
+    ports: comp.ports, image: comp.image || null, lib: prev ? prev.lib : "", article: prev && prev.article, icon: comp.icon, savedAt: Date.now() });
   if (!entry) return false;
   upsertParts([entry]).catch(()=> setStatus("Could not save to My parts (browser storage full or blocked).", "err"));
   return true;
@@ -4557,7 +4808,7 @@ function renderLibrary(){
     if (!wrap) return;
     const row = h("div",{class:"lib-row"});
     row.appendChild(palRow(KIND_COLORS[e.kind]||"#888", e.part, libSubtitle(e),
-      ()=> addMultiport(e.kind, e.part, e.sub, e.ports||[], e.image)));
+      ()=> addMultiport(e.kind, e.part, e.sub, e.ports||[], e.image, e.icon ? {icon:e.icon} : null)));
     const del = h("button",{class:"lib-del", text:"✕"});
     del.title = "Remove from My parts";
     del.onclick = (ev)=>{
@@ -4592,6 +4843,15 @@ function buildPalette(){
   NETWORK_PRESETS.forEach(p=>{
     palNetwork.appendChild(palRow(KIND_COLORS[p.kind], p.part, p.sub, ()=> addMultiport(p.kind, p.part, p.sub, p.ports, p.image)));
   });
+  palNetwork.appendChild(palRow(KIND_COLORS.canbus, "CAN bus line", "Horizontal bus · 2-10 taps · 120 Ω terminators", addCanBus));
+
+  const palGateways = document.getElementById("palGateways");
+  GATEWAY_PRESETS.forEach(p=>{
+    palGateways.appendChild(palRow(KIND_COLORS.gateway, p.part, p.sub, ()=> addMultiport("gateway", p.part, p.sub, p.ports)));
+  });
+  IT_PRESETS.forEach(p=>{
+    palGateways.appendChild(palRow(KIND_COLORS.it, p.part, p.sub, ()=> addItComponent(p)));
+  });
 
   const palSensors = document.getElementById("palSensors");
   palSensors.insertBefore(buildCustomAddForm("sensor", "Custom sensor name..."), palSensors.firstChild);
@@ -4623,13 +4883,15 @@ function buildPalette(){
   const palMisc = document.getElementById("palMisc");
   palMisc.appendChild(palRow("transparent", "Text label", "Free text / note", addText));
   palMisc.appendChild(palRow("transparent", "Frame", "Grouping frame with title", addBox));
+  palMisc.appendChild(palRow(KIND_COLORS.imageframe, "Image frame", "Photo or floor plan as background · opacity · lock", addImageFrame));
 
   const legend = document.getElementById("legend");
-  Object.keys(PORT_LABELS).forEach(t=>{
-    if (t==="AUX" || t==="ETH") return;
+  LEGEND.forEach(([t, txt])=>{
     const item = h("div",{class:"li"});
-    const dot = h("span",{class:"dot"}); dot.style.background = PORT_COLORS[t];
-    item.appendChild(dot); item.appendChild(document.createTextNode(PORT_LABELS[t]));
+    const dot = h("span",{class:"dot"});
+    if (DASHED_CABLES[t]){ dot.style.background = "none"; dot.style.border = "2px dashed " + PORT_COLORS[t]; dot.style.boxSizing = "border-box"; }
+    else dot.style.background = PORT_COLORS[t];
+    item.appendChild(dot); item.appendChild(document.createTextNode(txt));
     legend.appendChild(item);
   });
 }
@@ -4986,7 +5248,7 @@ function buildExportSVG(){
     });
     el.style.fontFamily = "Arial, sans-serif";
   });
-  clone.querySelectorAll("rect.canvas-bg,#canvasBg,#gridRect").forEach(el=>el.remove());
+  clone.querySelectorAll("rect.canvas-bg,#canvasBg,#gridRect,.no-export").forEach(el=>el.remove());
   svg.appendChild(clone);
 
   return new XMLSerializer().serializeToString(svg);

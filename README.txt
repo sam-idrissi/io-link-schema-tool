@@ -23,11 +23,10 @@ UPDATES (from V20)
 - Updating from V19 or older to V20: once by hand (run Install.bat of V20).
 
 FEEDBACK (from V27)
-- Click "Feedback" under the title: choose Bug report or Feature request, write a title and
-  a description, add attachments (screenshots, the open schema; max 10 MB) and click Send.
-  It arrives by e-mail. Works best when the tool is started with its desktop shortcut.
-  With attachments it is sent through your own Outlook (classic Outlook), so it also
-  appears in your Sent Items; without classic Outlook the free FormSubmit service is used.
+- Click "Feedback" under the title: your own mail program opens a new mail to
+  thomas.van.damme@ifm.com with a short template. Write the bug or the request, attach
+  screenshots or the schema file (Save, Ctrl+S) if you like, and send it yourself.
+  The tool itself sends nothing.
 
 WHERE IS MY DATA?
 - In THIS folder (keep it, e.g. in OneDrive), when you start the tool with its desktop shortcut:
@@ -83,12 +82,8 @@ PHOTO HELPER (started by the desktop shortcut)
   only the shortcut passes to the tool, and the helper only answers the tool itself (requests
   from web pages are refused).
 - Get from ifm: the helper asks ifm.com (through the company proxy, with your Windows
-  sign-in). If the ifm.com website protection refuses that ("Access Denied" / 403), the helper
-  lets Edge load the product page in the background (headless, no window, separate temporary
-  profile), reads the photo address from it and closes it again. Since V19 this uses no
-  debugging port: Edge only writes the page to a file and exits.
-  If that is refused too, the tool shows the manual route: open the ifm product page and drag
-  the photo onto the tool.
+  sign-in). If the ifm.com website protection refuses that ("Access Denied" / 403), the tool
+  says so at once and offers "Open product page": drag the photo from that page onto the tool.
 - Problems? The log is %LOCALAPPDATA%\IO-Link Schema Tool\helper.log
 - It keeps running until you log off. To stop it: Task Manager -> Windows PowerShell -> End task.
 - After installing a new version: close the tool and start it again with the shortcut.
@@ -112,6 +107,25 @@ CONTROLS
   its 2 components). Paste also works in another schema.
 - Middle mouse button drag = pan, mouse wheel = zoom.
 - Drag a frame by its title bar = everything inside moves along (Alt+drag = frame only).
+
+CABLE TYPES AND PROTOCOLS
+- Select a cable -> "Cable type": Ethernet OT (green), IoT / IT Ethernet (blue), CAN (purple),
+  Safety bus (orange, dashed), Encoder (brown), DI, DO, AI, AO, IO-Link, power.
+- Ethernet OT, CAN, Safety bus and Encoder also have a "Protocol" list (e.g. Profinet, EtherCAT,
+  CANopen, J1939, FSoE, HTL). The protocol name is shown as the cable label.
+  Older schemas: an Ethernet OT cable without a protocol is Profinet.
+
+NEW PARTS
+- Network & PLC -> "CAN bus line": a horizontal bus with 2-10 taps (choose the number in the
+  panel) and a 120 ohm terminator at each end.
+- Gateways & IT: CR3171, AE2100, AE2400 (2x Ethernet, CAN, power, 4G/WiFi; rename freely), and
+  symbols for Cloud (moneo cloud / AWS / Azure / custom name), On-premises server, IT / PC,
+  MQTT broker and OPC UA server.
+- Text & frames -> "Image frame": a photo or floor plan as background, always behind everything.
+  Add the photo in the panel (or paste / drop it while the frame is selected), set the opacity
+  (default 40%), drag the corner to resize, and Lock it so it can't be moved by accident
+  (click the lock badge to select it again). It is part of the PNG / SVG export.
+  With a project folder the original photo is also saved in IMG.
 
 VALVES (port names as on datasheets)
 - Y1 / Y2 = coil, driven by a DO (orange).  S1 / S2 = position feedback, to a DI (blue).
